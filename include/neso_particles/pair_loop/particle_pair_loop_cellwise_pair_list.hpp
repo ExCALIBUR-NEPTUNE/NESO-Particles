@@ -15,6 +15,7 @@ template <typename KERNEL, typename... ARGS>
 class ParticlePairLoopCellwisePairList : public ParticlePairLoopArgs<ARGS...> {
 
 protected:
+  std::size_t kernel_type_id{0};
   /// The types of the parameters for the outside loops.
   using loop_parameter_type =
       typename ParticlePairLoopArgs<ARGS...>::loop_parameter_type;
@@ -28,67 +29,105 @@ protected:
   using ParticlePairLoopArgs<ARGS...>::create_loop_args;
   using ParticlePairLoopArgs<ARGS...>::create_kernel_args;
 
-  std::vector<CellwisePairListDevice> h_pair_lists_device;
-  std::shared_ptr<BufferDevice<CellwisePairListDevice>> d_pair_lists_device;
-  std::size_t num_pair_lists{0};
+  CellwisePairListDevice h_pair_list_device;
   int cell_count{0};
 
-  std::vector<INT> h_pair_list_counts_es;
-  std::shared_ptr<BufferDevice<INT>> d_pair_list_counts_es;
-
   virtual inline std::size_t get_iteration_set_size() override {
-    std::size_t num_pairs = 0;
-    for (const auto &ix : this->h_pair_lists_device) {
-      num_pairs += static_cast<std::size_t>(ix.pair_count);
+    return static_cast<std::size_t>(this->h_pair_list_device.pair_count);
+  }
+
+  std::optional<ProfileRegion> profile_region;
+
+  virtual inline void profile_region_initialise() override {
+
+    this->profile_region = this->sycl_target->profile_map.start_region(
+        "ParticlePairLoopCellwisePairList", this->name,
+        ProfileRegionType::PER_ELEMENT_TIMING);
+  }
+
+  virtual inline void profile_region_finalise() override {
+
+    if (this->profile_region != std::nullopt) {
+      const auto iteration_set_size = this->global_info_A.iteration_set_size;
+      this->profile_region.value().end(
+          this->kernel_type_id, 0,
+          static_cast<std::size_t>(iteration_set_size));
+
+      this->sycl_target->profile_map.add_region(this->profile_region.value());
+
+      const bool profiling_enabled = this->sycl_target->profile_map.enabled;
+
+      if ((this->particle_group_A != nullptr) && (profiling_enabled)) {
+
+        const bool cell_costs_enabled =
+            this->particle_group_A->domain->profiling_cell_costs.is_enabled();
+
+        if (cell_costs_enabled) {
+
+          const auto cell_start = this->global_info_A.starting_cell;
+          const auto cell_end = this->global_info_A.bounding_cell;
+
+          EventStack es;
+          auto profile_d_pair_counts =
+              get_resource<BufferDevice<int>,
+                           ResourceStackInterfaceBufferDevice<int>>(
+                  this->sycl_target->resource_stack_map,
+                  ResourceStackKeyBufferDevice<int>{}, this->sycl_target);
+          profile_d_pair_counts->realloc_no_copy(this->cell_count);
+
+          this->pair_list.pair_list->get_num_pairs_masked_range_cellwise(
+              cell_start, cell_end, profile_d_pair_counts->ptr, es);
+          es.wait();
+
+          const REAL average_per_element_cost =
+              this->sycl_target->profile_map.get_per_element_timing(
+                  this->kernel_type_id, 0);
+
+          this->particle_group_A->domain->profiling_cell_costs.accumulate(
+              this->sycl_target, cell_start, cell_end,
+              profile_d_pair_counts->ptr, average_per_element_cost);
+
+          restore_resource(this->sycl_target->resource_stack_map,
+                           ResourceStackKeyBufferDevice<int>{},
+                           profile_d_pair_counts);
+        }
+      }
     }
-    return num_pairs;
   }
 
 public:
-  std::vector<CellwisePairListAbsolute<ParticleGroup, CellwisePairList>>
-      pair_lists;
+  CellwisePairListAbsolute<ParticleGroup, CellwisePairList> pair_list;
   typename GetParticlePairLoopKernelType<KERNEL>::type kernel;
 
   /**
    * Create a ParticlePairLoop from cellwise pair lists.
    *
    * @param name Name for ParticlePairLoop.
-   * @param pair_lists Vector of CellwisePairListAbsolute pair lists.
+   * @param pair_list CellwisePairListAbsolute pair list.
    * @param kernel Kernel for pair loop.
-   * @param args... Arguments for pair loop.
+   * @param args Arguments for pair loop.
    */
   ParticlePairLoopCellwisePairList(
       std::string name,
-      std::vector<CellwisePairListAbsolute<ParticleGroup, CellwisePairList>>
-          pair_lists,
+      CellwisePairListAbsolute<ParticleGroup, CellwisePairList> pair_list,
       KERNEL kernel, ARGS... args)
       : ParticlePairLoopArgs<ARGS...>(nullptr, name, nullptr, nullptr, nullptr,
                                       nullptr, args...),
-        pair_lists(pair_lists), kernel(particle_pair_loop_kernel(kernel)) {
+        pair_list(pair_list), kernel(particle_pair_loop_kernel(kernel)) {
 
-    if (pair_lists.size()) {
-      this->num_pair_lists = pair_lists.size();
-      this->particle_group_A = get_particle_group(pair_lists[0].A);
-      this->particle_group_B = get_particle_group(pair_lists[0].B);
-      NESOASSERT(this->particle_group_A->domain ==
-                     this->particle_group_B->domain,
-                 "Domain missmatch between ParticleGroups.");
+    this->kernel_type_id = typeid(KERNEL).hash_code();
+    this->particle_group_A = pair_list.A;
+    this->particle_group_B = pair_list.B;
+    NESOASSERT(this->particle_group_A->domain == this->particle_group_B->domain,
+               "Domain missmatch between ParticleGroups.");
 
-      NESOASSERT(this->particle_group_A->sycl_target ==
-                     this->particle_group_B->sycl_target,
-                 "Compute device missmatch between ParticleGroups.");
+    NESOASSERT(this->particle_group_A->sycl_target ==
+                   this->particle_group_B->sycl_target,
+               "Compute device missmatch between ParticleGroups.");
 
-      this->sycl_target = this->particle_group_A->sycl_target;
-      this->cell_count = this->particle_group_A->domain->mesh->get_cell_count();
-      NESOASSERT(this->sycl_target != nullptr, "Bad compute device found");
-      this->d_pair_lists_device =
-          std::make_shared<BufferDevice<CellwisePairListDevice>>(
-              this->sycl_target, pair_lists.size());
-      this->h_pair_lists_device.resize(pair_lists.size());
-      this->h_pair_list_counts_es.resize(pair_lists.size());
-      this->d_pair_list_counts_es = std::make_shared<BufferDevice<INT>>(
-          this->sycl_target, pair_lists.size());
-    }
+    this->sycl_target = this->particle_group_A->sycl_target;
+    this->cell_count = this->particle_group_A->domain->mesh->get_cell_count();
+    NESOASSERT(this->sycl_target != nullptr, "Bad compute device found");
   }
 
   virtual inline void
@@ -104,24 +143,13 @@ public:
          [[maybe_unused]] const std::optional<int> cell_end =
              std::nullopt) override {
 
-    int max_pair_count = 0;
-    INT pair_list_counts_es = 0;
-    int max_wave_count = 0;
-    for (std::size_t listx = 0; listx < this->num_pair_lists; listx++) {
-      this->h_pair_lists_device[listx] =
-          this->pair_lists[listx].pair_list->get_pair_list();
-      max_pair_count = std::max(
-          max_pair_count, this->h_pair_lists_device[listx].max_pair_count);
-      // Assemble the exclusive counts across the lists.
-      this->h_pair_list_counts_es[listx] = pair_list_counts_es;
-      pair_list_counts_es += this->h_pair_lists_device[listx].pair_count;
-      max_wave_count = std::max(
-          max_wave_count, this->h_pair_lists_device[listx].max_wave_count);
-    }
-    this->event_stack.push(
-        this->d_pair_lists_device->set_async(this->h_pair_lists_device));
-    this->event_stack.push(
-        this->d_pair_list_counts_es->set_async(this->h_pair_list_counts_es));
+    this->profile_region_initialise();
+
+    const auto k_pair_list = this->pair_list.pair_list->get_pair_list();
+    this->h_pair_list_device = k_pair_list;
+    // Max pair count of any wave.
+    const int max_pair_count = this->h_pair_list_device.max_pair_count;
+    const int max_wave_count = this->h_pair_list_device.max_wave_count;
 
     // Create global info needs to be called after h_pair_lists_device is set.
     this->create_global_info(cell_start, cell_end, &this->global_info_A,
@@ -135,21 +163,17 @@ public:
     const auto cell_end_actual = this->global_info_A.bounding_cell;
     const int cell_count_iteration = cell_end_actual - cell_start_actual;
 
-    this->event_stack.wait();
-    if ((max_pair_count > 0) && (this->num_pair_lists > 0) &&
-        (cell_count_iteration > 0)) {
+    auto k_kernel = this->kernel.kernel;
+    std::size_t local_size = this->global_info_A.local_size;
 
-      auto k_kernel = this->kernel.kernel;
-      auto k_pair_lists = this->d_pair_lists_device->ptr;
-      auto k_pair_list_counts_es = this->d_pair_list_counts_es->ptr;
-      std::size_t local_size = this->global_info_A.local_size;
+    this->event_stack.wait();
+    if ((max_pair_count > 0) && (cell_count_iteration > 0)) {
 
       if (this->sycl_target->device.is_cpu() || (max_wave_count == 1)) {
 
         sycl::range<3> local_iteration_set(1, 1, local_size);
         sycl::range<3> global_iteration_set(
-            static_cast<std::size_t>(cell_count_iteration),
-            static_cast<std::size_t>(this->num_pair_lists),
+            1, static_cast<std::size_t>(cell_count_iteration),
             static_cast<std::size_t>(local_size));
 
         sycl::nd_range<3> nd_iteration_set =
@@ -157,7 +181,6 @@ public:
                 sycl::nd_range<3>(global_iteration_set, local_iteration_set));
 
         for (int wavex = 0; wavex < max_wave_count; wavex++) {
-
           this->sycl_target->queue
               .submit([&](sycl::handler &cgh) {
                 loop_parameter_type loop_args;
@@ -168,64 +191,77 @@ public:
 
                 cgh.parallel_for(nd_iteration_set, [=](sycl::nd_item<3> idx) {
                   const std::size_t index_cell =
-                      idx.get_global_id(0) + cell_start_actual;
-                  const std::size_t index_list = idx.get_global_id(1);
+                      idx.get_global_id(1) + cell_start_actual;
                   const std::size_t local_id = idx.get_local_linear_id();
                   const std::size_t local_range =
                       idx.get_group().get_local_linear_range();
-                  const INT offset_list = k_pair_list_counts_es[index_list];
 
-                  const auto *pair_list = &k_pair_lists[index_list];
-                  const int wave_count = pair_list->get_num_waves(index_cell);
+                  const int wave_count = k_pair_list.get_num_waves(index_cell);
+                  const INT pair_index_offset =
+                      k_pair_list.get_pair_linear_index(0, // wave
+                                                        cell_start_actual,
+                                                        0 // index in cell
+                      );
 
                   if (wavex < wave_count) {
 
                     const auto num_pairs =
-                        static_cast<std::size_t>(pair_list->get_num_pairs(
+                        static_cast<std::size_t>(k_pair_list.get_num_pairs(
                             wavex, static_cast<int>(index_cell)));
 
                     for (std::size_t index_pair = local_id;
                          index_pair < num_pairs; index_pair += local_range) {
 
-                      const INT offset_cell = pair_list->get_pair_linear_index(
+                      const INT pair_index = k_pair_list.get_pair_linear_index(
                           wavex, index_cell, index_pair);
+                      const INT loop_pair_index =
+                          pair_index - pair_index_offset;
 
-                      ParticlePairLoopImplementation::ParticlePairLoopIteration
-                          iteration;
-                      iteration.work_item = &idx;
+                      const bool mask =
+                          k_pair_list.mask_array.get(pair_index, 0);
 
-                      ParticleLoopImplementation::ParticleLoopIteration
-                          iteration_A;
-                      ParticleLoopImplementation::ParticleLoopIteration
-                          iteration_B;
+                      if (mask) {
 
-                      const int particle_index_a =
-                          pair_list->get_particle_index_i(wavex, index_cell,
-                                                          index_pair);
-                      const int particle_index_b =
-                          pair_list->get_particle_index_j(wavex, index_cell,
-                                                          index_pair);
+                        ParticlePairLoopImplementation::
+                            ParticlePairLoopIteration iteration;
 
-                      iteration.pair_index = offset_list + offset_cell;
+                        iteration.work_item = &idx;
+                        iteration.pair_index = pair_index;
+                        iteration.loop_pair_index = loop_pair_index;
 
-                      iteration_A.local_sycl_index = idx.get_local_linear_id();
-                      iteration_A.local_sycl_range =
-                          idx.get_group().get_local_linear_range();
-                      iteration_A.cellx = index_cell;
-                      iteration_A.layerx = particle_index_a;
+                        ParticleLoopImplementation::ParticleLoopIteration
+                            iteration_A;
+                        ParticleLoopImplementation::ParticleLoopIteration
+                            iteration_B;
 
-                      iteration_B.local_sycl_index = idx.get_local_linear_id();
-                      iteration_B.local_sycl_range =
-                          idx.get_group().get_local_linear_range();
-                      iteration_B.cellx = index_cell;
-                      iteration_B.layerx = particle_index_b;
+                        const int particle_index_a =
+                            k_pair_list.get_particle_index_i(wavex, index_cell,
+                                                             index_pair);
+                        const int particle_index_b =
+                            k_pair_list.get_particle_index_j(wavex, index_cell,
+                                                             index_pair);
 
-                      kernel_parameter_type kernel_args;
-                      KernelMasksType kernel_masks;
+                        iteration_A.local_sycl_index =
+                            idx.get_local_linear_id();
+                        iteration_A.local_sycl_range =
+                            idx.get_group().get_local_linear_range();
+                        iteration_A.cellx = index_cell;
+                        iteration_A.layerx = particle_index_a;
 
-                      create_kernel_args(iteration, kernel_masks, iteration_A,
-                                         iteration_B, loop_args, kernel_args);
-                      Tuple::apply(k_kernel, kernel_args);
+                        iteration_B.local_sycl_index =
+                            idx.get_local_linear_id();
+                        iteration_B.local_sycl_range =
+                            idx.get_group().get_local_linear_range();
+                        iteration_B.cellx = index_cell;
+                        iteration_B.layerx = particle_index_b;
+
+                        kernel_parameter_type kernel_args;
+                        KernelMasksType kernel_masks;
+
+                        create_kernel_args(iteration, kernel_masks, iteration_A,
+                                           iteration_B, loop_args, kernel_args);
+                        Tuple::apply(k_kernel, kernel_args);
+                      }
                     }
                   }
                 });
@@ -237,8 +273,7 @@ public:
 
         sycl::range<3> local_iteration_set(1, 1, local_size);
         sycl::range<3> global_iteration_set(
-            static_cast<std::size_t>(cell_count_iteration),
-            static_cast<std::size_t>(this->num_pair_lists),
+            1, static_cast<std::size_t>(cell_count_iteration),
             static_cast<std::size_t>(local_size));
 
         sycl::nd_range<3> nd_iteration_set =
@@ -254,60 +289,66 @@ public:
 
           cgh.parallel_for(nd_iteration_set, [=](sycl::nd_item<3> idx) {
             const std::size_t index_cell =
-                idx.get_global_id(0) + cell_start_actual;
-            const std::size_t index_list = idx.get_global_id(1);
+                idx.get_global_id(1) + cell_start_actual;
             const std::size_t local_id = idx.get_local_linear_id();
             const std::size_t local_range =
                 idx.get_group().get_local_linear_range();
-            const INT offset_list = k_pair_list_counts_es[index_list];
 
-            const auto *pair_list = &k_pair_lists[index_list];
-            const int wave_count = pair_list->get_num_waves(index_cell);
+            const int wave_count = k_pair_list.get_num_waves(index_cell);
+            const INT pair_index_offset =
+                k_pair_list.get_pair_linear_index(0, // wave
+                                                  cell_start_actual,
+                                                  0 // index in cell
+                );
 
             for (int wavex = 0; wavex < wave_count; wavex++) {
 
               const auto num_pairs =
-                  static_cast<std::size_t>(pair_list->get_num_pairs(
+                  static_cast<std::size_t>(k_pair_list.get_num_pairs(
                       wavex, static_cast<int>(index_cell)));
 
               for (std::size_t index_pair = local_id; index_pair < num_pairs;
                    index_pair += local_range) {
 
-                const INT offset_cell = pair_list->get_pair_linear_index(
+                const INT pair_index = k_pair_list.get_pair_linear_index(
                     wavex, index_cell, index_pair);
+                const INT loop_pair_index = pair_index - pair_index_offset;
+                const bool mask = k_pair_list.mask_array.get(pair_index, 0);
 
-                ParticlePairLoopImplementation::ParticlePairLoopIteration
-                    iteration;
-                iteration.work_item = &idx;
+                if (mask) {
+                  ParticlePairLoopImplementation::ParticlePairLoopIteration
+                      iteration;
+                  iteration.work_item = &idx;
+                  iteration.pair_index = pair_index;
+                  iteration.loop_pair_index = loop_pair_index;
 
-                ParticleLoopImplementation::ParticleLoopIteration iteration_A;
-                ParticleLoopImplementation::ParticleLoopIteration iteration_B;
+                  ParticleLoopImplementation::ParticleLoopIteration iteration_A;
+                  ParticleLoopImplementation::ParticleLoopIteration iteration_B;
 
-                const int particle_index_a = pair_list->get_particle_index_i(
-                    wavex, index_cell, index_pair);
-                const int particle_index_b = pair_list->get_particle_index_j(
-                    wavex, index_cell, index_pair);
+                  const int particle_index_a = k_pair_list.get_particle_index_i(
+                      wavex, index_cell, index_pair);
+                  const int particle_index_b = k_pair_list.get_particle_index_j(
+                      wavex, index_cell, index_pair);
 
-                iteration.pair_index = offset_list + offset_cell;
+                  iteration_A.local_sycl_index = idx.get_local_linear_id();
+                  iteration_A.local_sycl_range =
+                      idx.get_group().get_local_linear_range();
+                  iteration_A.cellx = index_cell;
+                  iteration_A.layerx = particle_index_a;
 
-                iteration_A.local_sycl_index = idx.get_local_linear_id();
-                iteration_A.local_sycl_range =
-                    idx.get_group().get_local_linear_range();
-                iteration_A.cellx = index_cell;
-                iteration_A.layerx = particle_index_a;
+                  iteration_B.local_sycl_index = idx.get_local_linear_id();
+                  iteration_B.local_sycl_range =
+                      idx.get_group().get_local_linear_range();
+                  iteration_B.cellx = index_cell;
+                  iteration_B.layerx = particle_index_b;
 
-                iteration_B.local_sycl_index = idx.get_local_linear_id();
-                iteration_B.local_sycl_range =
-                    idx.get_group().get_local_linear_range();
-                iteration_B.cellx = index_cell;
-                iteration_B.layerx = particle_index_b;
+                  kernel_parameter_type kernel_args;
+                  KernelMasksType kernel_masks;
 
-                kernel_parameter_type kernel_args;
-                KernelMasksType kernel_masks;
-
-                create_kernel_args(iteration, kernel_masks, iteration_A,
-                                   iteration_B, loop_args, kernel_args);
-                Tuple::apply(k_kernel, kernel_args);
+                  create_kernel_args(iteration, kernel_masks, iteration_A,
+                                     iteration_B, loop_args, kernel_args);
+                  Tuple::apply(k_kernel, kernel_args);
+                }
               }
 
               // This barrier seems to cause the atomics in the kernel rng
@@ -323,12 +364,14 @@ public:
 
 /**
  * Create a ParticlePairLoop from cellwise pair lists. This is a helper function
- * to create instances of ParticlePairLoopCellwisePairList.
+ * to create instances of ParticlePairLoopCellwisePairList. This helper function
+ * is for backwards compatibility, the pair_lists vector must be size 1.
  *
+ * @ingroup particle_pair_loop_functions
  * @param name Name for ParticlePairLoop.
  * @param pair_lists Vector of CellwisePairListAbsolute pair lists.
  * @param kernel Kernel for pair loop.
- * @param args... Arguments for pair loop.
+ * @param args Arguments for pair loop.
  * @returns ParticlePairLoop for iteration set and arguments.
  */
 template <typename KERNEL, typename... ARGS>
@@ -337,19 +380,24 @@ inline ParticlePairLoopBaseSharedPtr particle_pair_loop(
     std::vector<CellwisePairListAbsolute<ParticleGroup, CellwisePairList>>
         pair_lists,
     KERNEL kernel, ARGS... args) {
+  NESOASSERT(pair_lists.size() == 1,
+             "Multiple pair lists passed to particle_pair_loop is no longer "
+             "supported.");
   auto ptr =
       std::make_shared<ParticlePairLoopCellwisePairList<KERNEL, ARGS...>>(
-          name, pair_lists, kernel, args...);
+          name, pair_lists[0], kernel, args...);
   return std::dynamic_pointer_cast<ParticlePairLoopBase>(ptr);
 }
 
 /**
  * Create a ParticlePairLoop from cellwise pair lists. This is a helper function
- * to create instances of ParticlePairLoopCellwisePairList.
+ * to create instances of ParticlePairLoopCellwisePairList. This helper function
+ * is for backwards compatibility, the pair_lists vector must be size 1.
  *
+ * @ingroup particle_pair_loop_functions
  * @param pair_lists Vector of CellwisePairListAbsolute pair lists.
  * @param kernel Kernel for pair loop.
- * @param args... Arguments for pair loop.
+ * @param args Arguments for pair loop.
  * @returns ParticlePairLoop for iteration set and arguments.
  */
 template <typename KERNEL, typename... ARGS>
@@ -357,8 +405,47 @@ inline ParticlePairLoopBaseSharedPtr particle_pair_loop(
     std::vector<CellwisePairListAbsolute<ParticleGroup, CellwisePairList>>
         pair_lists,
     KERNEL kernel, ARGS... args) {
-
   return particle_pair_loop("unnamed_particle_pair_loop", pair_lists, kernel,
+                            args...);
+}
+
+/**
+ * Create a ParticlePairLoop from cellwise pair lists. This is a helper function
+ * to create instances of ParticlePairLoopCellwisePairList.
+ *
+ * @ingroup particle_pair_loop_functions
+ * @param name Name for ParticlePairLoop.
+ * @param pair_list CellwisePairListAbsolute based pair list.
+ * @param kernel Kernel for pair loop.
+ * @param args Arguments for pair loop.
+ * @returns ParticlePairLoop for iteration set and arguments.
+ */
+template <typename KERNEL, typename... ARGS>
+inline ParticlePairLoopBaseSharedPtr particle_pair_loop(
+    std::string name,
+    CellwisePairListAbsolute<ParticleGroup, CellwisePairList> pair_list,
+    KERNEL kernel, ARGS... args) {
+  auto ptr =
+      std::make_shared<ParticlePairLoopCellwisePairList<KERNEL, ARGS...>>(
+          name, pair_list, kernel, args...);
+  return std::dynamic_pointer_cast<ParticlePairLoopBase>(ptr);
+}
+
+/**
+ * Create a ParticlePairLoop from cellwise pair lists. This is a helper function
+ * to create instances of ParticlePairLoopCellwisePairList.
+ *
+ * @ingroup particle_pair_loop_functions
+ * @param pair_list CellwisePairListAbsolute based pair list.
+ * @param kernel Kernel for pair loop.
+ * @param args Arguments for pair loop.
+ * @returns ParticlePairLoop for iteration set and arguments.
+ */
+template <typename KERNEL, typename... ARGS>
+inline ParticlePairLoopBaseSharedPtr particle_pair_loop(
+    CellwisePairListAbsolute<ParticleGroup, CellwisePairList> pair_list,
+    KERNEL kernel, ARGS... args) {
+  return particle_pair_loop("unnamed_particle_pair_loop", pair_list, kernel,
                             args...);
 }
 

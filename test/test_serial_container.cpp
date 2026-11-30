@@ -1,10 +1,4 @@
-#include <gtest/gtest.h>
-#include <memory>
-#include <neso_particles.hpp>
-#include <string>
-#include <vector>
-
-using namespace NESO::Particles;
+#include "include/test_neso_particles.hpp"
 using namespace MeshHierarchyData;
 
 namespace {
@@ -20,25 +14,7 @@ struct EmptySerialise : public SerialInterface {
               [[maybe_unused]] const std::size_t num_bytes) override {}
 };
 
-struct IntSerialise : public SerialInterface {
-  int a;
-  virtual ~IntSerialise() = default;
-  virtual inline std::size_t get_num_bytes() const override {
-    return sizeof(int);
-  }
-  virtual inline void
-  serialise([[maybe_unused]] std::byte *buffer,
-            [[maybe_unused]] const std::size_t num_bytes) const override {
-    ASSERT_EQ(num_bytes, sizeof(int));
-    std::memcpy(buffer, &this->a, sizeof(int));
-  }
-  virtual inline void
-  deserialise([[maybe_unused]] const std::byte *buffer,
-              [[maybe_unused]] const std::size_t num_bytes) override {
-    ASSERT_EQ(num_bytes, sizeof(int));
-    std::memcpy(&this->a, buffer, sizeof(int));
-  }
-};
+using IntSerialise = MeshHierarchyData::GenericSerialContainer<int>;
 
 struct IntTuple : public SerialInterface {
   int rank_source;
@@ -85,7 +61,7 @@ TEST(SerialContainer, size_int) {
   const int N = 16;
   std::vector<IntSerialise> int_objs(N);
   for (int ix = 0; ix < N; ix++) {
-    int_objs.at(ix).a = ix + 1;
+    int_objs.at(ix).obj = ix + 1;
   }
 
   SerialContainer<IntSerialise> sce(int_objs);
@@ -106,7 +82,7 @@ TEST(SerialContainer, size_int) {
   sc_unpack.get(unpacked_int_objs);
   ASSERT_EQ(unpacked_int_objs.size(), N);
   for (int ix = 0; ix < N; ix++) {
-    ASSERT_EQ(unpacked_int_objs.at(ix).a, ix + 1);
+    ASSERT_EQ(unpacked_int_objs.at(ix).obj, ix + 1);
   }
 }
 
@@ -116,10 +92,10 @@ TEST(SerialContainer, append) {
   std::vector<IntSerialise> a(N);
   std::vector<IntSerialise> b(M);
   for (int ix = 0; ix < N; ix++) {
-    a.at(ix).a = ix + 1;
+    a.at(ix).obj = ix + 1;
   }
   for (int ix = 0; ix < M; ix++) {
-    b.at(ix).a = ix + 100;
+    b.at(ix).obj = ix + 100;
   }
 
   SerialContainer<IntSerialise> sa(a);
@@ -133,10 +109,10 @@ TEST(SerialContainer, append) {
   std::vector<IntSerialise> c;
   se.get(c);
   for (int ix = 0; ix < N; ix++) {
-    ASSERT_EQ(c.at(ix).a, ix + 1);
+    ASSERT_EQ(c.at(ix).obj, ix + 1);
   }
   for (int ix = 0; ix < M; ix++) {
-    ASSERT_EQ(c.at(ix + N).a, ix + 100);
+    ASSERT_EQ(c.at(ix + N).obj, ix + 100);
   }
 }
 
@@ -527,4 +503,65 @@ TEST(MeshHierarchyData, multiple_requests) {
 
   mhc.free();
   mesh_hierarchy->free();
+}
+
+template <typename VALUE_TYPE>
+class TestGlobalKeyValueLUTNodewise
+    : public GlobalKeyValueLUTNodewise<INT, VALUE_TYPE> {
+public:
+  template <typename... ARGS>
+  TestGlobalKeyValueLUTNodewise(ARGS... args)
+      : GlobalKeyValueLUTNodewise<INT, VALUE_TYPE>(args...) {}
+
+  auto &get_map_offsets_base() { return this->map_offsets_base; }
+  auto &get_map_data_base() { return this->map_data_base; }
+};
+
+TEST(GlobalKeyValueLUTNodewise, base) {
+
+  int size, rank;
+  MPICHK(MPI_Comm_size(MPI_COMM_WORLD, &size));
+  MPICHK(MPI_Comm_rank(MPI_COMM_WORLD, &rank));
+  auto sycl_target = std::make_shared<SYCLTarget>(0, MPI_COMM_WORLD);
+
+  {
+    std::map<INT, GenericSerialContainer<int>> e_map;
+    e_map[1] = GenericSerialContainer<int>(42);
+    e_map[3] = GenericSerialContainer<int>(5);
+    TestGlobalKeyValueLUTNodewise<GenericSerialContainer<int>> e(sycl_target,
+                                                                 e_map);
+    ASSERT_EQ(e.key_start, 1);
+    ASSERT_EQ(e.key_end, 3 + 1);
+    e.free();
+  }
+
+  {
+    std::map<INT, GenericSerialContainer<int>> e_map;
+    e_map[rank] = GenericSerialContainer<int>(rank + 1000);
+    TestGlobalKeyValueLUTNodewise<GenericSerialContainer<int>> e(sycl_target,
+                                                                 e_map);
+    ASSERT_EQ(e.key_start, 0);
+    ASSERT_EQ(e.key_end, size);
+
+    std::set<INT> keys;
+    const INT to_test_key = (rank + 1) % size;
+    keys.insert(to_test_key);
+
+    auto to_test = e.get(keys);
+    ASSERT_EQ(to_test.at(to_test_key).obj, to_test_key + 1000);
+
+    for (INT rankx = 0; rankx < size; rankx++) {
+      keys.insert(rankx);
+    }
+
+    to_test = e.get(keys);
+
+    for (INT rankx = 0; rankx < size; rankx++) {
+      ASSERT_EQ(to_test.at(rankx).obj, rankx + 1000);
+    }
+
+    e.free();
+  }
+
+  sycl_target->free();
 }

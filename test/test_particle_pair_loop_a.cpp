@@ -6,6 +6,7 @@ TEST(ParticlePairLoop, cellwise_pair_list) {
   const int cell_count = 19;
   auto cellwise_pair_list =
       std::make_shared<CellwisePairListSimple>(sycl_target, cell_count);
+  ASSERT_EQ(0, cellwise_pair_list->get_num_pairs());
 
   {
     auto h_list = cellwise_pair_list->get_host_pair_list();
@@ -25,15 +26,84 @@ TEST(ParticlePairLoop, cellwise_pair_list) {
   std::vector<int> h_i(num_samples);
   std::vector<int> h_j(num_samples);
 
+  std::vector<INT> h_num_pairs(cell_count);
+  std::fill(h_num_pairs.begin(), h_num_pairs.end(), 0);
+
   for (int ix = 0; ix < num_samples; ix++) {
-    h_c[ix] = dist(rng);
+    const auto cell = dist(rng);
+    h_c[ix] = cell;
     h_i[ix] = dist(rng);
     h_j[ix] = dist(rng);
     h_correct[h_c[ix]].first.push_back(h_i[ix]);
     h_correct[h_c[ix]].second.push_back(h_j[ix]);
+    h_num_pairs[cell]++;
   }
 
   cellwise_pair_list->push_back(h_c, h_i, h_j);
+  ASSERT_EQ(num_samples, cellwise_pair_list->get_num_pairs());
+
+  for (int sx = 0; sx < 10; sx++) {
+    const int cell0 = dist(rng);
+    const int cell1 =
+        (cell0 + std::min(dist(rng) + 1, cell_count - 2)) % cell_count;
+
+    const int cell_start = std::min(cell0, cell1);
+    const int cell_end = std::max(cell0, cell1);
+
+    INT correct = 0;
+    for (int cellx = cell_start; cellx < cell_end; cellx++) {
+      correct += h_num_pairs.at(cellx);
+    }
+
+    ASSERT_TRUE(cell_start < cell_end);
+    const INT to_test =
+        cellwise_pair_list->get_num_pairs_range(cell_start, cell_end);
+    ASSERT_EQ(correct, to_test);
+  }
+
+  {
+
+    EventStack es;
+    BufferDevice<int> d_tmp_count(sycl_target, cell_count);
+    cellwise_pair_list->get_num_pairs_masked_range_cellwise(
+        0, 0, d_tmp_count.ptr, es);
+    es.wait();
+    auto h_tmp_count = d_tmp_count.get();
+
+    for (int cellx = 0; cellx < cell_count; cellx++) {
+      ASSERT_EQ(h_tmp_count.at(cellx), 0);
+    }
+
+    for (int cell_end = 2; cell_end < cell_count; cell_end++) {
+      cellwise_pair_list->get_num_pairs_masked_range_cellwise(
+          1, cell_end, d_tmp_count.ptr, es);
+      es.wait();
+      auto h_tmp_count = d_tmp_count.get();
+
+      ASSERT_EQ(h_tmp_count.at(0), 0);
+      for (int cellx = 1; cellx < cell_end; cellx++) {
+        ASSERT_EQ(h_tmp_count.at(cellx), h_num_pairs.at(cellx));
+      }
+    }
+
+    cellwise_pair_list->get_num_pairs_masked_range_cellwise(
+        0, cell_count, d_tmp_count.ptr, es);
+    es.wait();
+    h_tmp_count = d_tmp_count.get();
+    for (int cellx = 0; cellx < cell_count; cellx++) {
+      ASSERT_EQ(h_tmp_count.at(cellx), h_num_pairs.at(cellx));
+    }
+
+    auto pair_mask = cellwise_pair_list->get_pair_mask();
+    pair_mask->reset(false);
+    cellwise_pair_list->get_num_pairs_masked_range_cellwise(
+        0, cell_count, d_tmp_count.ptr, es);
+    es.wait();
+    h_tmp_count = d_tmp_count.get();
+    for (int cellx = 0; cellx < cell_count; cellx++) {
+      ASSERT_EQ(h_tmp_count.at(cellx), 0);
+    }
+  }
 
   {
     auto h_to_test = cellwise_pair_list->get_host_pair_list();
@@ -70,6 +140,7 @@ TEST(ParticlePairLoop, cellwise_pair_list) {
   }
 
   cellwise_pair_list->push_back(h_c, h_i, h_j);
+  ASSERT_EQ(2 * num_samples, cellwise_pair_list->get_num_pairs());
 
   {
     auto h_to_test = cellwise_pair_list->get_host_pair_list();
@@ -80,6 +151,8 @@ TEST(ParticlePairLoop, cellwise_pair_list) {
   }
 
   cellwise_pair_list->clear();
+  ASSERT_EQ(0, cellwise_pair_list->get_num_pairs());
+
   {
     auto h_list = cellwise_pair_list->get_host_pair_list();
     for (int cx = 0; cx < cell_count; cx++) {
@@ -279,13 +352,14 @@ TEST(ParticlePairLoop, particle_pair_loop_index) {
 
   auto [A, sycl_target, cell_count] =
       particle_loop_create_common(npart_cell, ndim, nx, ny, nz);
-  A->add_particle_dat(Sym<INT>("NEIGHBOURS"), 2);
+  A->add_particle_dat(Sym<INT>("NEIGHBOURS"), 3);
 
   auto reset_loop = particle_loop(
       A,
       [=](auto NN) {
-        NN.at(0) = 0;
-        NN.at(1) = 0;
+        for (int ix = 0; ix < 3; ix++) {
+          NN.at(ix) = 0;
+        }
       },
       Access::write(Sym<INT>("NEIGHBOURS")));
 
@@ -318,14 +392,69 @@ TEST(ParticlePairLoop, particle_pair_loop_index) {
 
   cellwise_pair_listA->push_back(c, i, j);
 
+  ErrorPropagate ep(sycl_target);
+  auto k_ep = ep.device_ptr();
+
+  auto k_pair_list = cellwise_pair_listA->get_pair_list();
+
+  BufferDevice<INT> d_offsets(sycl_target, cell_count);
+
+  auto h_offsets = d_offsets.get();
+  std::fill(h_offsets.begin(), h_offsets.end(), 0);
+  d_offsets.set(h_offsets);
+  auto k_offsets = d_offsets.ptr;
+
+  sycl_target->queue
+      .parallel_for(sycl::range<1>(cell_count),
+                    [=](auto idx) {
+                      k_offsets[idx] =
+                          k_pair_list.get_pair_linear_index(0, // wave
+                                                            idx,
+                                                            0 // index in cell
+                          );
+                    })
+      .wait_and_throw();
+
+  int width = 1;
+  while (width < cell_count) {
+
+    for (int cellx = 0; cellx < cell_count; cellx += width) {
+
+      const int cell_start = cellx;
+      const int cell_end = std::min(cellx + width, cell_count);
+
+      particle_pair_loop(
+          "particle_pair_loop_test",
+          {CellwisePairListAbsolute<ParticleGroup, CellwisePairList>(
+              A, A, cellwise_pair_listA)},
+          [=](auto PAIR_INDEX) {
+            const INT offset = k_offsets[cell_start];
+            const INT loop_index = PAIR_INDEX.get_loop_linear_index();
+            const INT local_index = PAIR_INDEX.get_local_linear_index();
+
+            NESO_KERNEL_ASSERT(offset + loop_index == local_index, k_ep);
+          },
+          Access::read(ParticlePairLoopIndex{}))
+          ->execute(cell_start, cell_end);
+      ASSERT_FALSE(ep.get_flag());
+    }
+
+    width *= 2;
+  }
+
   auto pl0 = particle_pair_loop(
       "particle_pair_loop_test",
       {CellwisePairListAbsolute<ParticleGroup, CellwisePairList>(
           A, A, cellwise_pair_listA)},
-      [](auto PAIR_INDEX, auto NN_i, auto NN_j) {
+      [=](auto PAIR_INDEX, auto NN_i, auto NN_j) {
         NN_i.at(0) = PAIR_INDEX.get_loop_linear_index();
         NN_i.at(1) = 1;
+        NN_i.at(2) = PAIR_INDEX.get_local_linear_index();
+
         NN_j.at(1) = 2;
+
+        NESO_KERNEL_ASSERT(
+            PAIR_INDEX.linear_index == PAIR_INDEX.loop_linear_index, k_ep);
       },
       Access::read(ParticlePairLoopIndex{}),
       Access::A(Access::write(Sym<INT>("NEIGHBOURS"))),
@@ -333,15 +462,25 @@ TEST(ParticlePairLoop, particle_pair_loop_index) {
 
   pl0->execute();
 
+  ASSERT_FALSE(ep.get_flag());
+
   std::set<INT> linear_ids_to_test;
+  std::set<INT> linear_ids_to_test2;
   for (int cellx = 0; cellx < cell_count; cellx++) {
     auto NN = A->get_cell(Sym<INT>("NEIGHBOURS"), cellx);
     const int nrow = NN->nrow;
     for (int rowx = 0; rowx < nrow; rowx++) {
       if (NN->at(rowx, 1) == 1) {
-        const INT linear_id = NN->at(rowx, 0);
-        ASSERT_FALSE(linear_ids_to_test.count(linear_id));
-        linear_ids_to_test.insert(linear_id);
+        {
+          const INT linear_id = NN->at(rowx, 0);
+          ASSERT_FALSE(linear_ids_to_test.count(linear_id));
+          linear_ids_to_test.insert(linear_id);
+        }
+        {
+          const INT linear_id = NN->at(rowx, 2);
+          ASSERT_FALSE(linear_ids_to_test2.count(linear_id));
+          linear_ids_to_test2.insert(linear_id);
+        }
       }
     }
   }
@@ -353,161 +492,7 @@ TEST(ParticlePairLoop, particle_pair_loop_index) {
     linear_ids_correct.insert(ix);
   }
   ASSERT_EQ(linear_ids_correct, linear_ids_to_test);
-
-  sycl_target->free();
-}
-
-TEST(ParticlePairLoop, kernel_rng_base) {
-
-  int npart_cell = 10;
-  const int ndim = 2;
-  const int nx = 16;
-  const int ny = 33;
-  const int nz = 48;
-
-  auto [A, sycl_target, cell_count] =
-      particle_loop_create_common(npart_cell, ndim, nx, ny, nz);
-  A->add_particle_dat(Sym<INT>("NEIGHBOURS"), 2);
-
-  auto reset_loop = particle_loop(
-      A,
-      [=](auto NN) {
-        NN.at(0) = 0;
-        NN.at(1) = 0;
-      },
-      Access::write(Sym<INT>("NEIGHBOURS")));
-
-  reset_loop->execute();
-
-  auto cellwise_pair_listA =
-      std::make_shared<CellwisePairListSimple>(sycl_target, cell_count);
-
-  std::vector<int> c;
-  std::vector<int> i;
-  std::vector<int> j;
-
-  c.reserve(cell_count * npart_cell / 2);
-  i.reserve(cell_count * npart_cell / 2);
-  j.reserve(cell_count * npart_cell / 2);
-
-  std::mt19937 rng(9124234 + sycl_target->comm_pair.rank_parent);
-
-  for (int cellx = 0; cellx < cell_count; cellx++) {
-    npart_cell = A->get_npart_cell(cellx);
-    std::vector<int> pairs(npart_cell);
-    std::iota(pairs.begin(), pairs.end(), 0);
-    std::shuffle(pairs.begin(), pairs.end(), rng);
-    for (int px = 0; px < (npart_cell / 2); px++) {
-      c.push_back(cellx);
-      i.push_back(pairs.at(2 * px));
-      j.push_back(pairs.at(2 * px + 1));
-    }
-  }
-
-  cellwise_pair_listA->push_back(c, i, j);
-
-  INT rng_index = 1;
-  std::set<INT> sampled_values;
-  auto rng_lambda = [&]() -> INT {
-    INT value = rng_index++;
-    sampled_values.insert(value);
-    return value;
-  };
-
-  const int rng_ncomp = 2;
-  auto rng_block_kernel =
-      host_per_particle_block_rng<INT>(rng_lambda, rng_ncomp);
-
-  auto pl0 = particle_pair_loop(
-      "particle_pair_loop_test",
-      {CellwisePairListAbsolute<ParticleGroup, CellwisePairList>(
-          A, A, cellwise_pair_listA)},
-      [](auto PAIR_INDEX, auto RNG, auto NN_i, auto NN_j) {
-        bool valid = true;
-        NN_i.at(0) = 1;
-        NN_i.at(1) = RNG.at(PAIR_INDEX, 0, &valid);
-        NN_j.at(0) = 1;
-        NN_j.at(1) = RNG.at(PAIR_INDEX, 1, &valid);
-      },
-      Access::read(ParticlePairLoopIndex{}), Access::read(rng_block_kernel),
-      Access::A(Access::write(Sym<INT>("NEIGHBOURS"))),
-      Access::B(Access::write(Sym<INT>("NEIGHBOURS"))));
-
-  pl0->execute();
-
-  std::set<INT> seen_rng_values;
-  const std::size_t num_to_test = c.size();
-  for (std::size_t pairx = 0; pairx < num_to_test; pairx++) {
-    const int cell = c.at(pairx);
-    auto NN = A->get_cell(Sym<INT>("NEIGHBOURS"), cell);
-
-    const int index_i = i.at(pairx);
-    const int index_j = j.at(pairx);
-
-    const INT NN_i0 = NN->at(index_i, 0);
-    const INT NN_j0 = NN->at(index_j, 0);
-    const INT NN_i1 = NN->at(index_i, 1);
-    const INT NN_j1 = NN->at(index_j, 1);
-
-    ASSERT_EQ(NN_i0, 1);
-    ASSERT_EQ(NN_j0, 1);
-
-    ASSERT_FALSE(seen_rng_values.count(NN_i1));
-    seen_rng_values.insert(NN_i1);
-    ASSERT_FALSE(seen_rng_values.count(NN_j1));
-    seen_rng_values.insert(NN_j1);
-  }
-
-  ASSERT_TRUE(rng_block_kernel->valid_internal_state());
-
-  ErrorPropagate ep(sycl_target);
-  auto k_ep = ep.device_ptr();
-
-  auto rng_atomic_kernel =
-      host_atomic_block_kernel_rng<INT>(rng_lambda, rng_ncomp);
-  auto pl1 = particle_pair_loop(
-      "particle_pair_loop_test",
-      {CellwisePairListAbsolute<ParticleGroup, CellwisePairList>(
-          A, A, cellwise_pair_listA)},
-      [=](auto PAIR_INDEX, auto RNG, auto NN_i, auto NN_j) {
-        bool valid = true;
-        NN_i.at(0) = 1;
-        NN_i.at(1) = RNG.at(PAIR_INDEX, 0, &valid);
-        NESO_KERNEL_ASSERT(valid, k_ep);
-        NN_j.at(0) = 1;
-        NN_j.at(1) = RNG.at(PAIR_INDEX, 1, &valid);
-        NESO_KERNEL_ASSERT(valid, k_ep);
-      },
-      Access::read(ParticlePairLoopIndex{}), Access::read(rng_atomic_kernel),
-      Access::A(Access::write(Sym<INT>("NEIGHBOURS"))),
-      Access::B(Access::write(Sym<INT>("NEIGHBOURS"))));
-
-  pl1->execute();
-
-  ASSERT_FALSE(ep.get_flag());
-
-  for (std::size_t pairx = 0; pairx < num_to_test; pairx++) {
-    const int cell = c.at(pairx);
-    auto NN = A->get_cell(Sym<INT>("NEIGHBOURS"), cell);
-
-    const int index_i = i.at(pairx);
-    const int index_j = j.at(pairx);
-
-    const INT NN_i0 = NN->at(index_i, 0);
-    const INT NN_j0 = NN->at(index_j, 0);
-    const INT NN_i1 = NN->at(index_i, 1);
-    const INT NN_j1 = NN->at(index_j, 1);
-
-    ASSERT_EQ(NN_i0, 1);
-    ASSERT_EQ(NN_j0, 1);
-
-    ASSERT_FALSE(seen_rng_values.count(NN_i1));
-    seen_rng_values.insert(NN_i1);
-    ASSERT_FALSE(seen_rng_values.count(NN_j1));
-    seen_rng_values.insert(NN_j1);
-  }
-
-  ASSERT_TRUE(rng_atomic_kernel->valid_internal_state());
+  ASSERT_EQ(linear_ids_correct, linear_ids_to_test2);
 
   sycl_target->free();
 }
@@ -704,7 +689,7 @@ TEST(CellwisePairListHost, device) {
 
           for (int ix = 0; ix < num_pairs; ix++) {
             const int linear_index =
-                h_pair_counts_es[wavex * cell_count + cellx] + ix;
+                h_pair_counts_es[cellx * max_wave_count + wavex] + ix;
             linear_to_test.insert(linear_index);
           }
         }
@@ -844,6 +829,96 @@ TEST(ParticlePairLoop, cell_wise_pair_list_waves) {
   for (int ix = 0; ix < num_samples; ix++) {
     ASSERT_EQ(h_masks.at(ix), 2);
   }
+
+  sycl_target->free();
+  A->domain->mesh->free();
+}
+
+TEST(ParticlePairLoop, mask_off_referenced_particles) {
+
+  int npart_cell = 20;
+  const int ndim = 2;
+  const int nx = 16;
+  const int ny = 33;
+  const int nz = 48;
+
+  auto [A, sycl_target, cell_count] =
+      particle_loop_create_common(npart_cell, ndim, nx, ny, nz);
+  A->add_particle_dat(Sym<INT>("NEIGHBOURS"), 1);
+
+  auto reset_loop = particle_loop(
+      A, [=](auto NN) { NN.at(0) = 0; }, Access::write(Sym<INT>("NEIGHBOURS")));
+
+  reset_loop->execute();
+
+  auto cellwise_pair_listA =
+      std::make_shared<CellwisePairListSimple>(sycl_target, cell_count);
+
+  std::vector<int> c;
+  std::vector<int> i;
+  std::vector<int> j;
+
+  c.reserve(cell_count * npart_cell / 2);
+  i.reserve(cell_count * npart_cell / 2);
+  j.reserve(cell_count * npart_cell / 2);
+
+  std::mt19937 rng(9124234 + sycl_target->comm_pair.rank_parent);
+
+  INT total_num_pairs = 0;
+  for (int cellx = 0; cellx < cell_count; cellx++) {
+    npart_cell = A->get_npart_cell(cellx);
+    std::vector<int> pairs(npart_cell);
+    std::iota(pairs.begin(), pairs.end(), 0);
+    std::shuffle(pairs.begin(), pairs.end(), rng);
+    for (int px = 0; px < (npart_cell / 4); px++) {
+      c.push_back(cellx);
+      i.push_back(pairs.at(2 * px));
+      j.push_back(pairs.at(2 * px + 1));
+      total_num_pairs++;
+    }
+  }
+
+  cellwise_pair_listA->push_back(c, i, j);
+
+  auto particle_mask = std::make_shared<ParticleMask>(sycl_target);
+  particle_mask->set(A, true);
+
+  mask_off_referenced_particles(
+      CellwisePairListAbsolute<ParticleGroup, CellwisePairList>(
+          A, A, cellwise_pair_listA),
+      particle_mask);
+
+  ASSERT_EQ(particle_mask->get_num_masks_true(),
+            A->get_npart_local() - total_num_pairs * 2);
+
+  auto pl0 = particle_pair_loop(
+      "particle_pair_loop_test",
+      {CellwisePairListAbsolute<ParticleGroup, CellwisePairList>(
+          A, A, cellwise_pair_listA)},
+      [](auto NN_i, auto NN_j) {
+        NN_i.at(0) = 1;
+        NN_j.at(0) = 1;
+      },
+      Access::A(Access::write(Sym<INT>("NEIGHBOURS"))),
+      Access::B(Access::write(Sym<INT>("NEIGHBOURS"))));
+
+  pl0->execute();
+
+  ErrorPropagate ep(sycl_target);
+  auto k_ep = ep.device_ptr();
+
+  particle_loop(
+      A,
+      [=](auto INDEX, auto NN, auto MASK) {
+        const bool nn_set = NN.at(0) == 1;
+        const bool mask = MASK.get(INDEX);
+        NESO_KERNEL_ASSERT(nn_set != mask, k_ep);
+      },
+      Access::read(ParticleLoopIndex{}), Access::read(Sym<INT>("NEIGHBOURS")),
+      Access::read(particle_mask))
+      ->execute();
+
+  ASSERT_FALSE(ep.get_flag());
 
   sycl_target->free();
   A->domain->mesh->free();

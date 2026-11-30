@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "particle_loop_args.hpp"
+#include "particle_loop_iteration_set_cache.hpp"
 
 namespace NESO::Particles {
 
@@ -21,6 +22,7 @@ template <typename KERNEL, typename... ARGS>
 class ParticleLoop : public ParticleLoopBase, public ParticleLoopArgs<ARGS...> {
 protected:
   KERNEL kernel;
+  std::size_t kernel_type_id = typeid(KERNEL).hash_code();
   /// The types of the parameters for the outside loops.
   using loop_parameter_type =
       typename ParticleLoopArgs<ARGS...>::loop_parameter_type;
@@ -36,7 +38,11 @@ protected:
   }
 
   virtual inline void
-  profiling_region_metrics(const std::size_t size) override {
+  profiling_region_metrics(const int cell_start, const int cell_end,
+                           const std::size_t size) override {
+    this->profile_iteration_set_size = size;
+    this->profile_cell_start = cell_start;
+    this->profile_cell_end = cell_end;
     this->profile_region.num_bytes =
         size * ParticleLoopImplementation::get_kernel_num_bytes(this->kernel);
     this->profile_region.num_flops =
@@ -65,6 +71,7 @@ public:
                KERNEL kernel, ARGS... args)
       : ParticleLoopBase(name, particle_group),
         ParticleLoopArgs<ARGS...>(args...), kernel(kernel) {
+    this->kernel_type_id = typeid(KERNEL).hash_code();
     this->sycl_target = particle_group->sycl_target;
     this->particle_group_ptr = this->particle_group_shrptr.get();
     this->loop_type = "ParticleLoop";
@@ -122,6 +129,7 @@ public:
                ParticleDatSharedPtr<DAT_TYPE> particle_dat, KERNEL kernel,
                ARGS... args)
       : ParticleLoopArgs<ARGS...>(args...), kernel(kernel) {
+    this->kernel_type_id = typeid(KERNEL).hash_code();
     this->name = name;
     this->sycl_target = particle_dat->sycl_target;
     this->particle_group_shrptr = nullptr;
@@ -129,7 +137,7 @@ public:
     this->loop_type = "ParticleLoop";
     this->init_from_particle_dat(particle_dat);
     this->particle_dat_init = std::static_pointer_cast<void>(particle_dat);
-    (check_is_sym_outer(args), ...);
+    (Private::check_is_sym_outer(args), ...);
   }
 
   /**
@@ -146,6 +154,72 @@ public:
   ParticleLoop(ParticleDatSharedPtr<DAT_TYPE> particle_dat, KERNEL kernel,
                ARGS... args)
       : ParticleLoop("unnamed_kernel", particle_dat, kernel, args...) {}
+
+private:
+  inline const std::vector<ParticleLoopImplementation::ParticleLoopBlockHost> *
+  prepare_submit_cached(
+      ParticleLoopImplementation::ParticleLoopGlobalInfo &global_info,
+      const std::optional<int> cell_start = std::nullopt,
+      const std::optional<int> cell_end = std::nullopt,
+      bool *is_empty = nullptr) {
+
+    this->profiling_region_init();
+
+    NESOASSERT(
+        (!this->loop_running) || (cell_start != std::nullopt),
+        "ParticleLoop::submit called - but the loop is already submitted.");
+    this->loop_running = true;
+
+    int cell_start_v = -1;
+    int cell_end_v = -1;
+    determine_iteration_set(this->ncell, cell_start, cell_end, &cell_start_v,
+                            &cell_end_v);
+
+    global_info = this->create_global_info(cell_start, cell_end);
+    this->apply_pre_loop(global_info);
+
+    // This early exit is after the pre loop calls as other ranks may have a
+    // non-empty iteration set and collective setup operations in the pre loop.
+    if (this->iteration_set_is_empty(cell_start, cell_end)) {
+      *is_empty = true;
+      return nullptr;
+    }
+
+    std::size_t iteration_set_size = 0;
+    const std::vector<ParticleLoopImplementation::ParticleLoopBlockHost>
+        *iteration_set_host = nullptr;
+    const std::size_t nbin =
+        this->sycl_target->parameters->template get<SizeTParameter>("LOOP_NBIN")
+            ->value;
+
+    // auto region_iteration_set = this->sycl_target->profile_map.start_region(
+    //     this->loop_type, this->name + "iteration_set_determination"
+    //);
+
+    // Are we in the sitation where the iteration set is a ParticleDat and hence
+    // there is no ParticleGroup with cached iteration sets?
+    if (this->particle_group_ptr == nullptr) {
+      this->iteration_set->get_generic(
+          cell_start_v, cell_end_v, nbin, global_info.local_size,
+          0, // Assume we have already computed a valid local size.
+          this->iteration_set_stride);
+      iteration_set_size = this->iteration_set->iteration_set_size;
+      iteration_set_host = &(this->iteration_set->iteration_set);
+
+    } else {
+
+      iteration_set_host =
+          this->particle_group_ptr->particle_loop_iteration_set_cache->get(
+              cell_start_v, cell_end_v, nbin, global_info.local_size,
+              0, // Assume we have already computed a valid local size.
+              this->iteration_set_stride, &iteration_set_size);
+    }
+
+    // this->sycl_target->profile_map.end_region(region_iteration_set);
+    this->profiling_region_metrics(cell_start_v, cell_end_v,
+                                   iteration_set_size);
+    return iteration_set_host;
+  }
 
 protected:
   inline bool prepare_submit(
@@ -194,7 +268,8 @@ protected:
     }
     // this->sycl_target->profile_map.end_region(region_iteration_set);
 
-    this->profiling_region_metrics(this->iteration_set->iteration_set_size);
+    this->profiling_region_metrics(cell_start_v, cell_end_v,
+                                   this->iteration_set->iteration_set_size);
     return true;
   }
 
@@ -218,13 +293,16 @@ public:
 
     ParticleLoopImplementation::ParticleLoopGlobalInfo global_info;
 
-    if (!this->prepare_submit(global_info, cell_start, cell_end)) {
+    bool is_empty = false;
+    const auto iteration_set_host = this->prepare_submit_cached(
+        global_info, cell_start, cell_end, &is_empty);
+    if (is_empty) {
       return;
     }
 
     auto k_kernel = ParticleLoopImplementation::get_kernel(this->kernel);
 
-    for (auto &blockx : this->iteration_set->iteration_set) {
+    for (auto &blockx : *iteration_set_host) {
       const auto block_device = blockx.block_device;
       auto lambda_dispatch = [&]() {
         this->event_stack.push(

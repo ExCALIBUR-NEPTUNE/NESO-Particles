@@ -531,7 +531,7 @@ TEST_P(PETSC_NDIM, dm_cart_advection) {
       A,
       [=](auto P) {
         for (int dx = 0; dx < ndim; dx++) {
-          P.at(dx) = fmod(P.at(dx) + 100.0, 1.0);
+          P.at(dx) = Kernel::fmod(P.at(dx) + 100.0, 1.0);
         }
       },
       Access::write(Sym<REAL>("P")));
@@ -623,6 +623,19 @@ TEST(PETSc, dmplex_helper) {
       /* upper */ NULL,
       /* periodicity */ NULL, PETSC_TRUE, &dm));
 
+  auto local_to_global_map = PetscInterface::get_global_indices_map(dm);
+
+  {
+    PetscInterface::DMPlexHelper dmh(MPI_COMM_WORLD, dm);
+    PetscInt point_start = 0;
+    PetscInt point_end = 0;
+    PETSCCHK(DMPlexGetChart(dm, &point_start, &point_end));
+    for (PetscInt px = point_start; px < point_end; px++) {
+      ASSERT_EQ(dmh.get_point_global_index(px), local_to_global_map.at(px));
+    }
+    dmh.free();
+  }
+
   PetscSF sf;
   PetscInterface::generic_distribute(&dm, MPI_COMM_WORLD, 1, &sf);
 
@@ -708,6 +721,7 @@ TEST(PETSc, dmplex_helper) {
   }
 
   mesh->free();
+  PETSCCHK(PetscSFDestroy(&sf));
   PETSCCHK(DMDestroy(&dm));
   PETSCCHK(PetscFinalize());
 }
@@ -1468,6 +1482,179 @@ TEST(PETSc, dmplex_mesh_coupler_dg0_integration) {
     comm_inner = MPI_COMM_NULL;
   }
 
+  PETSCCHK(PetscFinalize());
+}
+
+TEST(PETSc, split_quadrilateral_into_two_triangles) {
+
+  PETSCCHK(PetscInitializeNoArguments());
+  DM dm = get_simple_square();
+
+  std::array<std::array<PetscInt, 3>, 2> triangle_indices;
+  PetscInterface::split_quadrilateral_into_two_triangles(dm, 0,
+                                                         triangle_indices);
+
+  std::array<std::set<PetscInt>, 2> split0 = {std::set<PetscInt>{5, 6, 7},
+                                              std::set<PetscInt>{5, 7, 8}};
+  std::array<std::set<PetscInt>, 2> split1 = {std::set<PetscInt>{5, 6, 8},
+                                              std::set<PetscInt>{6, 7, 8}};
+
+  std::array<std::set<PetscInt>, 2> split_test = {
+      std::set<PetscInt>{
+          triangle_indices.at(0).at(0),
+          triangle_indices.at(0).at(1),
+          triangle_indices.at(0).at(2),
+      },
+      std::set<PetscInt>{
+          triangle_indices.at(1).at(0),
+          triangle_indices.at(1).at(1),
+          triangle_indices.at(1).at(2),
+      },
+  };
+
+  const bool test_is_split_0 =
+      (split0.at(0) == split_test.at(0)) && (split0.at(1) == split_test.at(1));
+
+  const bool test_is_split_1 =
+      (split1.at(0) == split_test.at(0)) && (split1.at(1) == split_test.at(1));
+
+  ASSERT_TRUE(test_is_split_0 || test_is_split_1);
+
+  PETSCCHK(DMDestroy(&dm));
+  PETSCCHK(PetscFinalize());
+}
+
+TEST(PETSc, dmplex_mesh_coupler_dg0_numbering_map) {
+
+  PETSCCHK(PetscInitializeNoArguments());
+  DM dm;
+
+  const PetscInt ndim = 2;
+  const int mesh_size = (ndim == 2) ? 31 : 17;
+  PetscInt faces[3] = {mesh_size, mesh_size, mesh_size};
+
+  PETSCCHK(NPPETScAPI::NP_DMPlexCreateBoxMesh(
+      PETSC_COMM_WORLD, ndim, PETSC_FALSE, faces,
+      /* lower */ NULL,
+      /* upper */ NULL,
+      /* periodicity */ NULL, PETSC_TRUE, &dm));
+
+  PetscInt cell_start = -1;
+  PetscInt cell_end = -1;
+  PETSCCHK(DMPlexGetHeightStratum(dm, 0, &cell_start, &cell_end));
+
+  PetscInt point_start = -1;
+  PetscInt point_end = -1;
+  PETSCCHK(DMPlexGetChart(dm, &point_start, &point_end));
+
+  std::vector<int> h_points(std::max(point_end - point_start, 1));
+  std::iota(h_points.begin(), h_points.end(), 0);
+
+  PETSCCHK(DMCreateLabel(dm, "test_partition"));
+  DMLabel label;
+  PETSCCHK(DMGetLabel(dm, "test_partition", &label));
+
+  for (PetscInt cellx = cell_start; cellx < cell_end; cellx++) {
+    PETSCCHK(DMLabelSetValue(label, cellx, cellx - cell_start));
+  }
+
+  PetscInt offset = cell_start;
+  MPICHK(MPI_Bcast(&offset, 1, MPIU_INT, 0, MPI_COMM_WORLD));
+
+  auto sycl_target = std::make_shared<SYCLTarget>(0, MPI_COMM_WORLD);
+
+  PetscInterface::DMPlexMeshCouplerDG0NumberingMap nm(sycl_target);
+  nm.initalise_pre_distribute(dm);
+
+  PetscSF sf;
+  PetscInterface::generic_distribute(&dm, MPI_COMM_WORLD, 0, &sf);
+
+  nm.initalise_post_distribute(dm, sf);
+
+  PETSCCHK(DMPlexGetHeightStratum(dm, 0, &cell_start, &cell_end));
+  PETSCCHK(DMGetLabel(dm, "test_partition", &label));
+
+  PetscInterface::DMPlexHelper dmh(MPI_COMM_WORLD, dm);
+
+  std::set<PetscInt> to_query;
+  std::vector<PetscInt> to_query_v;
+  for (PetscInt cellx = cell_start; cellx < cell_end; cellx++) {
+    PetscInt value = -1;
+    PETSCCHK(DMLabelGetValue(label, cellx, &value));
+    to_query.insert(value);
+    to_query_v.push_back(value + offset);
+  }
+
+  auto pre_to_post_map = nm.get_global_cell_indices(to_query);
+  std::vector<PetscInt> global_points_v;
+  nm.get_global_point_indices(to_query_v, global_points_v);
+
+  PetscInt global_point_min = std::numeric_limits<PetscInt>::max();
+  for (PetscInt cellx = cell_start; cellx < cell_end; cellx++) {
+    const PetscInt global_point_post = dmh.get_point_global_index(cellx);
+    global_point_min = std::min(global_point_min, global_point_post);
+  }
+
+  PetscInt global_offset = 0;
+  MPICHK(MPI_Allreduce(&global_point_min, &global_offset, 1, MPIU_INT, MPI_MIN,
+                       MPI_COMM_WORLD));
+
+  int index = 0;
+  for (PetscInt cellx = cell_start; cellx < cell_end; cellx++) {
+    PetscInt value = -1;
+    PETSCCHK(DMLabelGetValue(label, cellx, &value));
+
+    const PetscInt global_point_post = dmh.get_point_global_index(cellx);
+
+    ASSERT_TRUE(pre_to_post_map.count(value));
+    const PetscInt to_test = pre_to_post_map[value];
+
+    const PetscInt to_test_v = global_points_v.at(index++);
+
+    ASSERT_EQ(to_test, global_point_post - global_offset);
+    ASSERT_EQ(to_test_v, global_point_post);
+  }
+
+  {
+
+    PetscInt nroots = 0;
+    PetscInt nleaves = 0;
+    PetscInt const *ilocal = nullptr;
+    PetscSFNode const *iremote = nullptr;
+    PETSCCHK(PetscSFGetGraph(sf, &nroots, &nleaves, &ilocal, &iremote));
+
+    if (sycl_target->comm_pair.rank_parent == 0) {
+      ASSERT_EQ(nroots, point_end - point_start);
+    } else {
+      ASSERT_EQ(nroots, 0);
+    }
+
+    PetscInt point_start_dist = -1;
+    PetscInt point_end_dist = -1;
+    PETSCCHK(DMPlexGetChart(dm, &point_start_dist, &point_end_dist));
+    ASSERT_EQ(nleaves, point_end_dist - point_start_dist);
+
+    std::vector<int> h_bcast(nleaves);
+    std::fill(h_bcast.begin(), h_bcast.end(), 0);
+
+    PETSCCHK(PetscSFBcastBegin(sf, MPI_INT, h_points.data(), h_bcast.data(),
+                               MPI_MAX));
+    PETSCCHK(
+        PetscSFBcastEnd(sf, MPI_INT, h_points.data(), h_bcast.data(), MPI_MAX));
+
+    for (PetscInt px = point_start_dist; px < point_end_dist; px++) {
+      const PetscInt to_test = nm.get_pre_distribute_local_point_index(px);
+      const PetscInt correct = h_bcast.at(px - point_start_dist);
+      ASSERT_EQ(to_test, correct);
+    }
+  }
+
+  dmh.free();
+  nm.free();
+  sycl_target->free();
+
+  PETSCCHK(PetscSFDestroy(&sf));
+  PETSCCHK(DMDestroy(&dm));
   PETSCCHK(PetscFinalize());
 }
 

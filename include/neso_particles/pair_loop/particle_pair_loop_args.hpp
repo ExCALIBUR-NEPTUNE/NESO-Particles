@@ -1,9 +1,11 @@
 #ifndef _NESO_PARTICLES_PAIR_LOOP_PAIR_LOOP_ARGS_HPP_
 #define _NESO_PARTICLES_PAIR_LOOP_PAIR_LOOP_ARGS_HPP_
 
+#include "../containers/cell_dat_const.hpp"
 #include "../containers/rng/kernel_rng.hpp"
 #include "../loop/particle_loop_args.hpp"
 #include "../particle_sub_group/particle_sub_group_base.hpp"
+#include "pair_mask.hpp"
 #include "particle_pair_loop_base.hpp"
 #include "particle_pair_loop_index.hpp"
 
@@ -16,11 +18,11 @@ template <typename... ARGS>
 class ParticlePairLoopArgs : public ParticlePairLoopBase {
 protected:
   /// The types of the parameters for the outside loops.
-  using loop_parameter_type = Tuple::Tuple<loop_parameter_t<
+  using loop_parameter_type = Tuple::Tuple<Private::loop_parameter_t<
       typename Access::StripPairGroupAnnotation<ARGS>::type>...>;
 
   /// The types of the arguments passed to the kernel.
-  using kernel_parameter_type = Tuple::Tuple<kernel_parameter_t<
+  using kernel_parameter_type = Tuple::Tuple<Private::kernel_parameter_t<
       typename Access::StripPairGroupAnnotation<ARGS>::type>...>;
 
   /// The mask types for the arguments passed to the kernel
@@ -41,7 +43,6 @@ protected:
   ParticleSubGroupSharedPtr particle_sub_group_B{nullptr};
 
   EventStack event_stack;
-  std::optional<ProfileRegion> profile_region;
 
   /// Recursively assemble the tuple args.
   template <size_t INDEX, typename U> inline void unpack_args(U a0) {
@@ -303,18 +304,20 @@ protected:
     global_info_B->iteration_set_size = iteration_set_size;
   }
 
+  virtual inline void profile_region_initialise() = 0;
+  virtual inline void profile_region_finalise() = 0;
+
 public:
   SYCLTargetSharedPtr sycl_target{nullptr};
   std::string name;
-  virtual ~ParticlePairLoopArgs<ARGS...>() = default;
+  virtual ~ParticlePairLoopArgs() = default;
 
-  ParticlePairLoopArgs<ARGS...>(SYCLTargetSharedPtr sycl_target,
-                                std::string &name,
-                                ParticleGroupSharedPtr particle_group_A,
-                                ParticleGroupSharedPtr particle_group_B,
-                                ParticleSubGroupSharedPtr particle_sub_group_A,
-                                ParticleSubGroupSharedPtr particle_sub_group_B,
-                                ARGS... args)
+  ParticlePairLoopArgs(SYCLTargetSharedPtr sycl_target, std::string &name,
+                       ParticleGroupSharedPtr particle_group_A,
+                       ParticleGroupSharedPtr particle_group_B,
+                       ParticleSubGroupSharedPtr particle_sub_group_A,
+                       ParticleSubGroupSharedPtr particle_sub_group_B,
+                       ARGS... args)
       : particle_group_A(particle_group_A), particle_group_B(particle_group_B),
         particle_sub_group_A(particle_sub_group_A),
         particle_sub_group_B(particle_sub_group_B), sycl_target(sycl_target),
@@ -328,7 +331,7 @@ public:
     KernelMasksType kernel_masks;
     this->apply_post_loop(kernel_masks, this->global_info_A,
                           this->global_info_B);
-    this->sycl_target->profile_map.end_region(this->profile_region);
+    this->profile_region_finalise();
   }
 };
 

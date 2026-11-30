@@ -30,9 +30,10 @@ struct BoundaryInteractionNormalData2D {
  * Device type to help finding the normal vector for a particle-boundary
  * interaction.
  */
-struct BoundaryNormalMapper {
+struct BoundaryNormalMapper2D {
   // Root of the tree containing normal data.
-  BlockedBinaryNode<INT, BoundaryInteractionNormalData2D, 8> *root;
+  BlockedBinaryNode<INT, BoundaryInteractionNormalData2D,
+                    NESO_PARTICLES_BLOCKED_BINARY_TREE_WIDTH> *root;
 
   /**
    * Get a pointer to the normal data for an edge element.
@@ -68,8 +69,8 @@ protected:
   // normal vector.
   static constexpr int ncomp_real = 2 * 2 + 2;
 
-  // label id, global edge point index
-  static constexpr int ncomp_int = 2;
+  // label id, global edge point index, owning rank
+  static constexpr int ncomp_int = 3;
 
   static constexpr REAL padding = 1.0e-8;
 
@@ -89,9 +90,11 @@ protected:
   std::stack<std::shared_ptr<BufferDevice<int>>> stack_d_int;
   std::set<int> pushed_edge_data;
 
-  std::shared_ptr<BlockedBinaryTree<INT, BoundaryInteractionCellData2D, 8>>
+  std::shared_ptr<BlockedBinaryTree<INT, BoundaryInteractionCellData2D,
+                                    NESO_PARTICLES_BLOCKED_BINARY_TREE_WIDTH>>
       d_map_edge_discovery;
-  std::shared_ptr<BlockedBinaryTree<INT, BoundaryInteractionNormalData2D, 8>>
+  std::shared_ptr<BlockedBinaryTree<INT, BoundaryInteractionNormalData2D,
+                                    NESO_PARTICLES_BLOCKED_BINARY_TREE_WIDTH>>
       d_map_edge_normals;
 
   void collect_cells();
@@ -99,8 +102,10 @@ protected:
   struct TrajectoryIntersect2D {
     REAL max_distance;
     REAL epsilon;
-    BlockedBinaryNode<INT, BoundaryInteractionCellData2D, 8> *root;
-    BlockedBinaryNode<INT, BoundaryInteractionNormalData2D, 8> *root_normals;
+    BlockedBinaryNode<INT, BoundaryInteractionCellData2D,
+                      NESO_PARTICLES_BLOCKED_BINARY_TREE_WIDTH> *root;
+    BlockedBinaryNode<INT, BoundaryInteractionNormalData2D,
+                      NESO_PARTICLES_BLOCKED_BINARY_TREE_WIDTH> *root_normals;
     REAL tol;
 
     inline bool boundary_elements_exist() const {
@@ -167,6 +172,8 @@ protected:
   template <typename T>
   [[nodiscard]] inline std::map<PetscInt, ParticleSubGroupSharedPtr>
   post_integration_inner(std::shared_ptr<T> particles) {
+    auto r0 = this->sycl_target->profile_map.start_region(
+        "BoundaryInteraction2D", "post_integration_inner");
 
     this->find_cells(particles);
     this->collect_cells();
@@ -260,10 +267,21 @@ protected:
                      ResourceStackKeyBufferDevice<REAL>{}, d_real);
     restore_resource(sycl_target->resource_stack_map,
                      ResourceStackKeyBufferDevice<INT>{}, d_int);
+
+    this->sycl_target->profile_map.end_region(r0);
     return m;
   }
 
+  [[nodiscard]] virtual std::map<PetscInt, ParticleSubGroupSharedPtr>
+  post_integration_dimension(std::shared_ptr<ParticleGroup> particles) override;
+
+  [[nodiscard]] virtual std::map<PetscInt, ParticleSubGroupSharedPtr>
+  post_integration_dimension(
+      std::shared_ptr<ParticleSubGroup> particles) override;
+
 public:
+  virtual ~BoundaryInteraction2D() = default;
+
   /// Tolerance for line-line intersections.
   REAL tol;
 
@@ -274,38 +292,12 @@ public:
    *
    * @returns Device copyable and callable mapper.
    */
-  BoundaryNormalMapper get_device_normal_mapper();
+  BoundaryNormalMapper2D get_device_normal_mapper();
 
   /**
    * Free the instance. Must be called. Collective on the communicator.
    */
-  void free();
-
-  /**
-   * Call after updating to find particles whose trajectories intersect the
-   * DMPlex boundary.
-   *
-   * @param particles Collection of particles, either a ParticleGroup or
-   * ParticleSubGroup, to identify trajectory-boundary intersections of.
-   * @returns Map from boundary groups ids, which were passed in the
-   * constructor, to a ParticleSubGroup of particles which crossed the boundary
-   * elements which form the boundary group.
-   */
-  [[nodiscard]] std::map<PetscInt, ParticleSubGroupSharedPtr>
-  post_integration(std::shared_ptr<ParticleGroup> particles);
-
-  /**
-   * Call after updating to find particles whose trajectories intersect the
-   * DMPlex boundary.
-   *
-   * @param particles Collection of particles, either a ParticleGroup or
-   * ParticleSubGroup, to identify trajectory-boundary intersections of.
-   * @returns Map from boundary groups ids, which were passed in the
-   * constructor, to a ParticleSubGroup of particles which crossed the boundary
-   * elements which form the boundary group.
-   */
-  [[nodiscard]] std::map<PetscInt, ParticleSubGroupSharedPtr>
-  post_integration(std::shared_ptr<ParticleSubGroup> particles);
+  virtual void free() override;
 
   /**
    * Create an instance of the class for a particular mesh. This constructor

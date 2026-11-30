@@ -41,7 +41,7 @@ public:
    * ParticleSubGroup.
    *
    *  @param name Identifier for particle loop.
-   *  @param particle_group ParticleSubGroup to execute kernel for all
+   *  @param particle_sub_group ParticleSubGroup to execute kernel for all
    * particles.
    *  @param kernel Kernel to execute for all particles in the ParticleGroup.
    *  @param args The remaining arguments are arguments to be passed to the
@@ -61,7 +61,7 @@ public:
    *  Create a ParticleLoop that executes a kernel for all particles in the
    * ParticleSubGroup.
    *
-   *  @param particle_group ParticleSubGroup to execute kernel for all
+   *  @param particle_sub_group ParticleSubGroup to execute kernel for all
    * particles.
    *  @param kernel Kernel to execute for all particles in the ParticleGroup.
    *  @param args The remaining arguments are arguments to be passed to the
@@ -115,8 +115,6 @@ protected:
       return false;
     }
 
-    this->profiling_region_metrics(this->iteration_set->iteration_set_size);
-
     // auto region_iteration_set = this->sycl_target->profile_map.start_region(
     //     this->loop_type, this->name + "iteration_set_determination"
     //);
@@ -134,6 +132,9 @@ protected:
                                                global_info.local_size, 0,
                                                this->iteration_set_stride);
     }
+
+    this->profiling_region_metrics(cell_start_v, cell_end_v,
+                                   this->iteration_set->iteration_set_size);
     // this->sycl_target->profile_map.end_region(region_iteration_set);
 
     return true;

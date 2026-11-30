@@ -3,51 +3,11 @@
 
 #include "../../compute_target.hpp"
 #include "../../device_buffers.hpp"
+#include "rng_generation_function.hpp"
 #include <functional>
 #include <tuple>
 
 namespace NESO::Particles {
-
-/**
- * This type defines the absract interface for creating RNG values in a block.
- */
-template <typename T> struct RNGGenerationFunction {
-  virtual ~RNGGenerationFunction() = default;
-
-  /**
-   * Draw values from a host generation function and copy them to a device
-   * buffer.
-   *
-   * @param[in] sycl_target Compute device.
-   * @param[in, out] d_ptr Pointer to buffer in which to place values.
-   * @param[in] num_numbers Number of values to draw from generation function.
-   * @param[in] block_size Block size to use when copying into device buffer.
-   */
-  virtual inline void draw_random_samples(SYCLTargetSharedPtr sycl_target,
-                                          T *d_ptr,
-                                          const std::size_t num_numbers,
-                                          const int block_size) = 0;
-};
-
-/**
- * Helper function to create a RNGGenerationFunction object from child type.
- * Called like:
- *
- *  make_rng_generation_function<RNG_TYPE, VALUE_TYPE>(ARGS...);
- *
- * @param args... Args to pass to downstream constructor.
- */
-template <template <typename> typename RNG_TYPE, typename VALUE_TYPE,
-          typename... ARGS>
-inline std::shared_ptr<RNGGenerationFunction<VALUE_TYPE>>
-make_rng_generation_function(ARGS... args) {
-  std::shared_ptr<RNGGenerationFunction<VALUE_TYPE>> ptr =
-      std::dynamic_pointer_cast<RNGGenerationFunction<VALUE_TYPE>>(
-          std::make_shared<RNG_TYPE<VALUE_TYPE>>(args...));
-  NESOASSERT(ptr != nullptr,
-             "Could not cast pointers for RNGGenerationFunction.");
-  return ptr;
-}
 
 /**
  * Implementation of RNGGenerationFunction for host functions which return a
@@ -95,8 +55,10 @@ public:
     auto d_ptr_start = d_ptr;
 
     // Create the random number in blocks and copy to device blockwise.
-    std::vector<T> block0(block_size);
-    std::vector<T> block1(block_size);
+    std::vector<T, HostAllocator<T>> block0(
+        block_size, HostAllocator<T>(sycl_target->queue));
+    std::vector<T, HostAllocator<T>> block1(
+        block_size, HostAllocator<T>(sycl_target->queue));
 
     T *ptr_tmp;
     T *ptr_current = block0.data();
@@ -198,6 +160,12 @@ protected:
       return nullptr;
     }
 
+    auto lambda_set_reallocated = [&](const bool value) {
+      if (reallocated != nullptr) {
+        *reallocated = value;
+      }
+    };
+
     const std::size_t padded_size = std::max(
         required_size,
         static_cast<std::size_t>(static_cast<REAL>(required_size) * 1.1));
@@ -205,15 +173,14 @@ protected:
     if (!this->d_buffers.count(sycl_target)) {
       this->d_buffers[sycl_target] =
           std::make_unique<BufferDevice<T>>(sycl_target, padded_size);
+      lambda_set_reallocated(true);
     } else {
       if (this->d_buffers.at(sycl_target)->size < required_size) {
         this->d_buffers.at(sycl_target)->realloc(padded_size, this->max_factor);
       }
+      lambda_set_reallocated(false);
     }
 
-    if (reallocated != nullptr) {
-      *reallocated = false;
-    }
     return this->d_buffers.at(sycl_target)->ptr;
   }
 

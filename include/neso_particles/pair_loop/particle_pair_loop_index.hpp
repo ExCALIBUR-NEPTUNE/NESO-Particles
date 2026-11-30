@@ -3,22 +3,58 @@
 
 #include "particle_pair_loop_base.hpp"
 
+/**
+ * @defgroup particle_pair_loop_particle_pair_loop_index ParticlePairLoopIndex
+ * @ingroup particle_pair_loop
+ * @details Particle Pair Loop construct for identifying the indices of
+ * particles in pairs.
+ */
+
 namespace NESO::Particles {
 
+/**
+ * @ingroup particle_pair_loop_particle_pair_loop_index
+ *
+ * Pass to pair loops with an access descriptor for the corresponding particle:
+ * ```
+ * Access::A(Access::read(ParticlePairLoopIndex{})),
+ * Access::B(Access::read(ParticlePairLoopIndex{})),
+ * ...
+ * ```
+ */
 struct ParticlePairLoopIndex {};
 
 namespace Access::PairLoopIndex {
 
 /**
- *  Kernel type for read-only access to a ParticlePairLoopIndex.
+ * Kernel type for read-only access to a ParticlePairLoopIndex. When the access
+ * descriptor is for particle A then the kernel argument will describe particle
+ * A. When the access descriptor is for particle B then the kernel argument will
+ * describe particle B.
+ *
+ * @ingroup particle_pair_loop_particle_pair_loop_index
  */
 struct Read {
   INT linear_index{-1};
+  INT loop_linear_index{-1};
+
+  /// The cell containing the particle. Use Access::A and Access::B to
+  /// distinguish between a and b.
+  INT cell{-1};
+
+  /// The layer of the particle. Use Access::A and Access::B to distinguish
+  /// between a and b.
+  INT layer{-1};
 
   /**
    * @returns The linear index of the pair in the loop.
    */
-  inline INT get_loop_linear_index() const { return linear_index; }
+  inline INT get_loop_linear_index() const { return loop_linear_index; }
+
+  /**
+   * @returns The linear index of the pair in the pair list.
+   */
+  inline INT get_local_linear_index() const { return linear_index; }
 };
 
 } // namespace Access::PairLoopIndex
@@ -57,7 +93,7 @@ inline ParticlePairLoopIndexKernelT create_loop_arg(
 namespace ParticlePairLoopImplementation {
 
 /**
- *  Function to create the kernel argument for ParticlePairLoopIndex read
+ * Function to create the kernel argument for ParticlePairLoopIndex read
  * access.
  */
 inline void create_kernel_arg(
@@ -69,6 +105,9 @@ inline void create_kernel_arg(
     Access::PairLoopIndex::Read &lhs) {
 
   lhs.linear_index = iteration.pair_index;
+  lhs.loop_linear_index = iteration.loop_pair_index;
+  lhs.cell = iteration_particle.cellx;
+  lhs.layer = iteration_particle.layerx;
 }
 } // namespace ParticlePairLoopImplementation
 } // namespace NESO::Particles

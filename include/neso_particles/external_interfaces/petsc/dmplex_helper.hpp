@@ -16,24 +16,116 @@ namespace NESO::Particles::PetscInterface {
 constexpr static char face_sets_label[] = "Face Sets";
 
 /**
- * If there are more than 1 MPI ranks distribute the mesh.
+ * If there are more than 1 MPI ranks distribute the mesh. On distribute the
+ * input DM is destroyed.
  *
+ * @ingroup external_interfaces_petsc_dmplex_helper_functions
  * @param[in, out] dm DMPlex to distribute, original DMPlex is destroyed.
  * @param[in] comm MPI communicator, default MPI_COMM_WORLD.
  * @param[in] overlap Optional overlap to pass to PETSc (default 0).
+ * @param[in, out] sf Star forest that PETSc returns describing the new parallel
+ * decomposition.
  */
 void generic_distribute(DM *dm, MPI_Comm comm = MPI_COMM_WORLD,
                         const PetscInt overlap = 0, PetscSF *sf = nullptr);
+
+/**
+ * If there are more than 1 MPI ranks set the partitioner of the mesh to be a
+ * partitioner where the resulting owning MPI rank is the rank provided in the
+ * map. Calling generic_distribute will then actually distribute the mesh.
+ *
+ * This function should be called collectively on the communicator of the mesh.
+ * The provided map should contain local point indices as keys and MPI ranks as
+ * values.
+ *
+ * @ingroup external_interfaces_petsc_dmplex_helper_functions
+ * @param[in, out] dm DMPlex to set the partitioner of.
+ * @param[in] map_cell_points_to_ranks Map from DMPlex point indices of cells to
+ * the MPI rank which should own the cell.
+ * @param[in] comm MPI communicator, default MPI_COMM_WORLD.
+ */
+void set_partitioner_cell_ownership(
+    DM *dm, std::map<PetscInt, int> &map_cell_points_to_ranks,
+    MPI_Comm comm = MPI_COMM_WORLD);
+
+/**
+ * Explicitly set the partitioner for a DMPlex to Parmetis.
+ *
+ * @param[in, out] dm DMPlex to set partitioner on.
+ */
+void set_partitioner_parmetis(DM &dm);
+
+/**
+ * Set the cell weights used for decomposition to try and obtain a better
+ * distribution. This function sets the DMPlex section that holds the number of
+ * DOFs for each cell.
+ *
+ * The passed floating point weights are used to create integer weights (DOF
+ * counts) in [1, weight_max].
+ *
+ * @param[in, out] dm DMPlex to set weights for.
+ * @param[in] cell_weights Map from cell point indices to floating point weight.
+ * @param[in] weight_max Maximum number of DOFs to represent weights as, default
+ * 1000.
+ */
+void set_partitioner_weights_via_number_of_dofs(
+    DM &dm, std::map<PetscInt, REAL> &cell_weights,
+    const PetscInt weight_max = 1000);
+
+/**
+ * If there are more than 1 MPI ranks set the partitioner of the mesh to be a
+ * partitioner where the resulting owning MPI rank is the rank provided DMPlex
+ * label.
+ *
+ * This function should be called collectively on the communicator of the mesh.
+ *
+ * @ingroup external_interfaces_petsc_dmplex_helper_functions
+ * @param[in, out] dm DMPlex to set the partitioner of.
+ * @param[in] label_name Name of label to read partitions from.
+ * @param[in] comm MPI communicator, default MPI_COMM_WORLD.
+ */
+void set_partitioner_from_label(DM *dm, const std::string label_name,
+                                MPI_Comm comm = MPI_COMM_WORLD);
+
+/**
+ * Remove the negation from point indices which DMPlex uses to denote global
+ * vs local indices.
+ *
+ * @ingroup external_interfaces_petsc_dmplex_helper_functions
+ * @param c Input index.
+ * @returns c if c > -1 else ((c * (-1)) - 1)
+ */
+PetscInt signed_global_id_to_global_id(const PetscInt c);
+
+/**
+ * Map local point indices to unsigned global indices.
+ *
+ * @ingroup external_interfaces_petsc_dmplex_helper_functions
+ * @param dm Input DM to get unsigned global indices for.
+ * @returns Map from local point indices to global indices.
+ */
+std::map<PetscInt, PetscInt> get_global_indices_map(DM dm);
+
 /**
  * Setup the coordinate section for a DMPlex. See
  * DMPlexBuildCoordinatesFromCellList.
  *
+ * @ingroup external_interfaces_petsc_dmplex_helper_functions
  * @param dm DMPlex to setup coordinate section for.
  * @param vertex_start Coordinate index for first coordinate.
  * @param vertex_end Coordinate index +1 for last coordinate.
  */
 void setup_coordinate_section(DM &dm, const PetscInt vertex_start,
                               const PetscInt vertex_end);
+
+/**
+ * Helper function to print transitive closure and orientations.
+ *
+ * @ingroup external_interfaces_petsc_dmplex_helper_functions
+ * @param dm Input DMPlex.
+ * @param point PETSc DMPlex pointin DM.
+ */
+void print_transitive_closure(DM &dm, const PetscInt point);
 
 /**
  * Setup a PETSc vector in which coordinates can be get/set for local mesh. See
@@ -50,6 +142,11 @@ void setup_local_coordinate_vector(DM &dm, Vec &coordinates);
  * DMPlexDistribute has been called. Must be called collectively on the
  * communicator.
  *
+ * Warning: This function assumes that the source mesh only existed on a single
+ * rank prior to the DMPlexDistribute call. i.e. That local points on that
+ * single rank can be taken as global point indices.
+ *
+ * @ingroup external_interfaces_petsc_dmplex_helper_functions
  * @param dm_distributed DMPlex output from a DMPlexDistribute call.
  * @param sf PetscSF returned from a DMPlexDistribute call.
  * @returns Vector where the entry at index i is the new global point index for
@@ -57,6 +154,26 @@ void setup_local_coordinate_vector(DM &dm, Vec &coordinates);
  */
 std::vector<PetscInt> get_global_distributed_points_map(DM &dm_distributed,
                                                         PetscSF &sf);
+
+/**
+ * Get the VTK cell type that corresponds to a PETSc DMPlex cell type.
+ *
+ * @param petsc_cell_type Input DMPlex cell type.
+ * @returns VTK cell type.
+ */
+VTK::CellType get_vtk_cell_type(const DMPolytopeType petsc_cell_type);
+
+/**
+ * Split a linear quadrilateral into two linear triangles.
+ *
+ * @param[in] dm DMPlex containing quadrilateral to split.
+ * @param[in] quad_index PETSc point index of quadrilateral.
+ * @param[in, out] triangle_indices Two arrays of PETSc point indices of
+ * vertices.
+ */
+void split_quadrilateral_into_two_triangles(
+    DM dm, const PetscInt quad_index,
+    std::array<std::array<PetscInt, 3>, 2> &triangle_indices);
 
 /**
  * Class to determine new local indices from global indices when constructing
@@ -78,11 +195,7 @@ struct HaloDMIndexMapper {
    * @param[in, out] start First PETSc point index for given depth.
    * @param[in, out] end Last PETSc point index plus one for given depth.
    */
-  inline void get_depth_stratum(const PetscInt depth, PetscInt *start,
-                                PetscInt *end) {
-    *start = this->depth_starts.at(depth);
-    *end = this->depth_ends.at(depth);
-  }
+  void get_depth_stratum(const PetscInt depth, PetscInt *start, PetscInt *end);
 
   /**
    * Get the new local point index for a global point index.
@@ -90,10 +203,7 @@ struct HaloDMIndexMapper {
    * @param point Global point index.
    * @returns Local point index for a new DM.
    */
-  inline PetscInt get_local_point_index(const PetscInt point) {
-    const auto local_point = this->map_global_to_local.at(point);
-    return local_point;
-  }
+  PetscInt get_local_point_index(const PetscInt point);
 
   /**
    * Create an instance from STD representation on cells, e.g. after cells have
@@ -102,64 +212,7 @@ struct HaloDMIndexMapper {
    * @param cells Vector of cells which require new local indices for all the
    * points contained.
    */
-  HaloDMIndexMapper(std::vector<CellSTDRepresentation> &cells) {
-    this->chart_start = 0;
-    this->chart_end = 0;
-
-    if (cells.size() > 0) {
-
-      std::map<PetscInt, std::set<PetscInt>> map_depth_to_points;
-      for (auto &cx : cells) {
-        for (auto &px : cx.point_cones) {
-          const auto point = px.first;
-          const auto depth = cx.get_point_depth(point);
-          map_depth_to_points[depth].insert(point);
-        }
-      }
-      this->depth_max = std::numeric_limits<PetscInt>::lowest();
-      this->depth_min = std::numeric_limits<PetscInt>::max();
-      for (auto &depth_points : map_depth_to_points) {
-        this->depth_max = std::max(this->depth_max, depth_points.first);
-        this->depth_min = std::min(this->depth_min, depth_points.first);
-      }
-      NESOASSERT(this->depth_min == 0,
-                 "Expected minium depth to be 0 for vertices.");
-
-      // Get the ranges for the local indices for the new DM
-      std::vector<PetscInt> starting_indices(this->depth_max + 1);
-      this->depth_starts.resize(this->depth_max + 1);
-      this->depth_ends.resize(this->depth_max + 1);
-      this->depth_starts.at(0) = 0;
-      this->depth_ends.at(0) = map_depth_to_points.at(0).size();
-      starting_indices.at(0) = 0;
-      for (int depth = 1; depth <= this->depth_max; depth++) {
-        const PetscInt prev_end = this->depth_ends.at(depth - 1);
-        this->depth_starts.at(depth) = prev_end;
-        this->depth_ends.at(depth) =
-            prev_end + map_depth_to_points.at(depth).size();
-        starting_indices.at(depth) = prev_end;
-      }
-
-      // Get the new indices for points
-      for (auto &depth_points : map_depth_to_points) {
-        const PetscInt depth = depth_points.first;
-        for (const PetscInt global_point : depth_points.second) {
-          const PetscInt local_point = starting_indices.at(depth)++;
-          this->map_global_to_local[global_point] = local_point;
-          this->chart_end++;
-        }
-      }
-
-      for (int depth = 0; depth <= this->depth_max; depth++) {
-        const PetscInt end_index = this->depth_ends.at(depth);
-        NESOASSERT(end_index == starting_indices.at(depth),
-                   "Error mapping old indices to new indices");
-      }
-      NESOASSERT(this->chart_end ==
-                     this->depth_ends.at(this->depth_ends.size() - 1),
-                 "Error mapping chart start/end=.");
-    }
-  }
+  HaloDMIndexMapper(std::vector<CellSTDRepresentation> &cells);
 };
 
 /**
@@ -173,15 +226,20 @@ struct HaloDMIndexMapper {
  * @param[in, out] map_local_lid_remote_lid A map from the new local cell
  * indices to a tuple of {original owning rank, original local id on owning
  * rank, global petsc index of cell}.
+ * @param[in] additional_checks When set to true perform additional internal
+ * tests.
  * @returns True if the constructed DMPlex is not empty otherwise false.
  */
 bool dm_from_serialised_cells(
     std::list<DMPlexCellSerialise> &serialised_cells, DM &dm_prototype, DM &dm,
     std::map<PetscInt, std::tuple<int, PetscInt, PetscInt>>
-        &map_local_lid_remote_lid);
+        &map_local_lid_remote_lid,
+    const bool additional_checks);
 
 /**
  * Helper class that wraps a PETSc DMPlex and simplifies common operations.
+ *
+ * @ingroup external_interfaces_petsc_dmplex_helper_functions
  */
 class DMPlexHelper {
 protected:
@@ -193,8 +251,13 @@ protected:
   std::vector<PetscInt> map_np_to_petsc;
   std::map<PetscInt, PetscInt> map_petsc_to_np;
   std::map<PetscInt, PetscInt> map_gobal_point_to_local_point;
+  std::map<PetscInt, VTK::UnstructuredCell> map_petsc_to_vtk;
   double volume;
   int ncells_global{-1};
+  INT boundary_index_bound_lower{0};
+  INT boundary_index_bound_upper{0};
+  std::map<PetscInt, PetscInt> map_point_to_vertex_type;
+  std::map<PetscInt, std::vector<PetscInt>> map_point_to_vertex_order;
 
   inline void check_valid_local_cell(const PetscInt cell) const {
     NESOASSERT((cell > -1) && (cell < this->ncells),
@@ -229,6 +292,20 @@ public:
   DM dm;
   PetscInt ndim;
   PetscInt ncells;
+
+  /**
+   * @param[in, out] indices Populated with PETSc point indices for locally
+   * owned cells.
+   */
+  template <typename T>
+  inline void get_cell_petsc_indices(std::vector<T> &indices) {
+    if (indices.size() != static_cast<std::size_t>(this->ncells)) {
+      indices.resize(this->ncells);
+    }
+    for (int cellx = 0; cellx < this->ncells; cellx++) {
+      indices[cellx] = get_dmplex_cell_index(cellx);
+    }
+  }
 
   /**
    * Get a serialisable representation of a cell in the DMPlex.
@@ -315,6 +392,15 @@ public:
   ExternalCommon::BoundingBoxSharedPtr get_bounding_box();
 
   /**
+   * Get a bounding box for a mesh point (assumes linear mesh).
+   *
+   * @param petsc_index Local point index.
+   * @returns Bounding box for the point.
+   */
+  ExternalCommon::BoundingBoxSharedPtr
+  get_point_bounding_box(const PetscInt petsc_index);
+
+  /**
    * Get a bounding box for a mesh cell (assumes linear mesh).
    *
    * @param cell Local cell index.
@@ -324,13 +410,23 @@ public:
   get_cell_bounding_box(const PetscInt cell);
 
   /**
-   * Get the vertices of an edge using a PETSc index.
+   * Get the vertices of a point using a PETSc index.
    *
    * @param[in] petsc_index PETSc point index.
    * @param[in, out] vertices Vector of vertices.
    */
-  void get_generic_vertices(const PetscInt petsc_index,
-                            std::vector<std::vector<REAL>> &vertices);
+  void get_point_vertices(const PetscInt petsc_index,
+                          std::vector<std::vector<REAL>> &vertices);
+
+  /**
+   * Get the vertices of a point using a PETSc index in the graph ordering.
+   *
+   * @param[in] petsc_index PETSc point index.
+   * @param[in, out] vertices Vector of vertices.
+   */
+  void
+  get_point_vertices_graph_ordering(const PetscInt petsc_index,
+                                    std::vector<std::vector<REAL>> &vertices);
 
   /**
    * Get the vertices of a cell.
@@ -350,12 +446,48 @@ public:
   void get_cell_vertex_average(const PetscInt cell, std::vector<REAL> &average);
 
   /**
+   * Get the point type.
+   *
+   * @param point_index Local point index.
+   * @returns PETSc description of cell type.
+   */
+  DMPolytopeType get_point_type(const PetscInt point_index);
+
+  /**
+   * Get the cell type.
+   *
+   * @param cell Local cell index.
+   * @returns PETSc description of cell type.
+   */
+  DMPolytopeType get_cell_type(const PetscInt cell);
+
+  /**
    * Determine if mesh contains a point.
    *
    * @param[in] point Point to test.
    * @returns Negative value if point not located, otherwise owning cell.
    */
   int contains_point(std::vector<PetscScalar> &point);
+
+  /**
+   * Determine if a 2D mesh cell contains a point.
+   *
+   * @param[in] index Local cell index.
+   * @param[in] point Point to test.
+   * @returns true if point contains cell.
+   */
+  bool cell_contains_point_2d(const PetscInt index,
+                              std::vector<PetscScalar> &point);
+
+  /**
+   * Determine if a 3D mesh cell contains a point.
+   *
+   * @param[in] index Local cell index.
+   * @param[in] point Point to test.
+   * @returns true if point contains cell.
+   */
+  bool cell_contains_point_3d(const PetscInt index,
+                              std::vector<PetscScalar> &point);
 
   /**
    * Determine if mesh cell contains a point.
@@ -394,6 +526,7 @@ public:
 
   /**
    * @returns Map from face sets int label to DMPlex points with that label.
+   * Only returns points which are owned by the calling MPI rank.
    */
   std::map<PetscInt, std::vector<PetscInt>> get_face_sets();
 
@@ -405,6 +538,16 @@ public:
   void write_vtk(const std::string filename);
 
   /**
+   * Get VTK data for a point index.
+   *
+   * @param index PETSc point index of object to get unstructured cell
+   * representation of.
+   * @returns VTK data which can be passed to our VTKHDF
+   * implementation.
+   */
+  const VTK::UnstructuredCell &get_vtk_point_data(const PetscInt index);
+
+  /**
    * Get VTK data for all cells.
    *
    * @returns Vector of VTK data which can be passed to our VTKHDF
@@ -413,14 +556,32 @@ public:
   std::vector<VTK::UnstructuredCell> get_vtk_cell_data();
 
   /**
+   * Get VTK vertex order for a point. Returned array gives order such that
+   * For VTK vertex i, order[i] gives the DMPlex vertex.
+   *
+   * @param[in] index Local PETSc index.
+   * @param[in, out] order Vector containing reordering.
+   */
+  void get_vtk_point_vertex_order(const PetscInt index,
+                                  std::vector<PetscInt> &order);
+
+  /**
    * Print to stdout information about the held DMPlex.
    */
   void print();
 
   /**
+   * Get the volume of a point in the local mesh.
+   *
+   * @param point_index Local point index.
+   * @returns Volume of object.
+   */
+  REAL get_point_volume(const PetscInt point_index);
+
+  /**
    * Get the volume of a cell in the local mesh.
    *
-   * @param cell Local index of cell.
+   * @param index Local index of cell.
    * @returns Volume of cell.
    */
   REAL get_cell_volume(const int index);
@@ -430,11 +591,74 @@ public:
    * communicator.
    */
   REAL get_volume();
+
+  /**
+   * Get the normal vector for a linear quadrilateral or linear triangle. The
+   * direction is determined to be the outward direction of the first element in
+   * the support of the quadrilateral or triangle.
+   *
+   * @param[in] point_index PETSc point index of the face.
+   * @param[in, out] normal_vector Output normal vector.
+   */
+  void get_linear_normal_vector(const PetscInt point_index,
+                                std::vector<REAL> &normal_vector);
+
+  /**
+   * Get the bounds of global face indices over the entire mesh.
+   *
+   * @param[in, out] bound_lower Lowest global face index.
+   * @param[in, out] bound_upper Largest global face index plus one.
+   */
+  void get_global_face_index_bounds(INT &bound_lower, INT &bound_upper);
+
+  /**
+   * Test if the normal vector formed by the vectors p0->p1 and p0->p2 points
+   * towards point.
+   *
+   * @param p0 Local point index of origin.
+   * @param p1 Local point index of point p1.
+   * @param p2 Local point index of point p2.
+   * @param point Local point index of test point.
+   * @returns True if the normal points towards the test point.
+   */
+  bool normal_points_towards_point(const PetscInt p0, const PetscInt p1,
+                                   const PetscInt p2, const PetscInt point);
+
+  /**
+   * For an input vertex local point return the local point indices of
+   * neigbouring vertices.
+   *
+   * @param[in] point_index Point index of a vertex.
+   * @param[in, out] neighbours Point vertices of neighbours.
+   */
+  void get_vertex_neighbours(const PetscInt point_index,
+                             std::vector<PetscInt> &neighbours);
+
+  /**
+   * Get the local point indices of the vertices of a point in an ordering
+   * consistent with "Computational Meshing: Practical Application of PETSc's
+   * DMPlex".
+   *
+   * @param[in] point Local point index to retrieve vertices for.
+   * @param[in, out] order Vector of point indices in the order for the geometry
+   * type.
+   */
+  void get_canonical_vertex_order(const PetscInt point,
+                                  std::vector<PetscInt> &order);
+
+  /**
+   * Get the PETSc point index for a cell index.
+   *
+   * @param cell_index Cell index in [0, cell count).
+   * @returns DMPlex point index for cell.
+   */
+  PetscInt get_cell_point_index(const PetscInt cell_index);
 };
 
 /**
  * Get the number of cell vertices and cell vertices in a CellDatConst.
  *
+ * @ingroup external_interfaces_petsc_dmplex_helper_functions
  * @returns CellDatConst for number of cell vertices and cell vertices.
  */
 std::tuple<std::shared_ptr<CellDatConst<int>>,
@@ -447,6 +671,7 @@ get_cell_vertices_cdc(SYCLTargetSharedPtr sycl_target,
  * cell indices live in [a, a+N) and returns a vector of MPI ranks and a. Must
  * be called collectively on the communicator of the DMPlex.
  *
+ * @ingroup external_interfaces_petsc_dmplex_helper_functions
  * @param dm DMPlex to retrieve owning ranks for.
  * @returns The offset a and the vector that holds the MPI rank that owns cell i
  * + a in element i.

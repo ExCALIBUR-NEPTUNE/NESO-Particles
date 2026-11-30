@@ -13,6 +13,7 @@ namespace NESO::Particles {
 
 /**
  *  Symbol describing a type of data and a name.
+ *  @ingroup neso_particles_core_particle_data
  */
 template <typename U> class Sym {
 private:
@@ -22,7 +23,7 @@ public:
 
   Sym() = default;
   Sym<U> &operator=(const Sym<U> &) = default;
-  Sym<U>(const Sym<U> &_) = default;
+  Sym(const Sym<U> &) = default;
 
   /**
    * Construct a new Sym object.
@@ -43,6 +44,8 @@ public:
 
 /**
  *  Class to describe a property of a particle.
+ *
+ * @ingroup neso_particles_core_particle_data
  */
 template <typename T> class ParticleProp {
 private:
@@ -76,6 +79,8 @@ public:
 /**
  * A ParticleSpec is a particle specification described by a collection of
  * particle properties.
+ *
+ * @ingroup neso_particles_core_particle_data
  */
 class ParticleSpec {
 private:
@@ -213,31 +218,40 @@ public:
 
 /**
  *  Helper class to hold a collection of Sym instances for ParticleGroup::print.
+ *
+ *  @ingroup neso_particles_core_particle_data
  */
 class SymStore {
 private:
-  void push(Sym<REAL> pp) { this->syms_real.push_back(pp); }
-  void push(Sym<INT> pp) { this->syms_int.push_back(pp); }
+  std::set<Sym<REAL>> syms_set_real;
+  std::set<Sym<INT>> syms_set_int;
+
   template <typename... T> void push(Sym<REAL> pp, T &&...args) {
     this->syms_real.push_back(pp);
+    this->syms_set_real.insert(pp);
     this->push(std::forward<T>(args)...);
   }
   template <typename... T> void push(Sym<INT> pp, T &&...args) {
     this->syms_int.push_back(pp);
+    this->syms_set_int.insert(pp);
     this->push(std::forward<T>(args)...);
   }
   template <typename... T> void push(std::vector<Sym<REAL>> &pp) {
     this->syms_real.insert(this->syms_real.end(), pp.begin(), pp.end());
+    this->syms_set_real.insert(pp.begin(), pp.end());
   }
   template <typename... T> void push(std::vector<Sym<INT>> &pp) {
     this->syms_int.insert(this->syms_int.end(), pp.begin(), pp.end());
+    this->syms_set_int.insert(pp.begin(), pp.end());
   }
   template <typename... T> void push(std::vector<Sym<REAL>> &pp, T &&...args) {
     this->syms_real.insert(this->syms_real.end(), pp.begin(), pp.end());
+    this->syms_set_real.insert(pp.begin(), pp.end());
     this->push(std::forward<T>(args)...);
   }
   template <typename... T> void push(std::vector<Sym<INT>> &pp, T &&...args) {
     this->syms_int.insert(this->syms_int.end(), pp.begin(), pp.end());
+    this->syms_set_int.insert(pp.begin(), pp.end());
     this->push(std::forward<T>(args)...);
   }
 
@@ -281,6 +295,38 @@ public:
       this->push(prop.sym);
     }
   }
+
+  /**
+   * Push Sym into store.
+   *
+   * @param sym Sym to push into the store.
+   */
+  inline void push(Sym<REAL> sym) {
+    this->syms_real.push_back(sym);
+    this->syms_set_real.insert(sym);
+  }
+
+  /**
+   * Push Sym into store.
+   *
+   * @param sym Sym to push into the store.
+   */
+  inline void push(Sym<INT> sym) {
+    this->syms_int.push_back(sym);
+    this->syms_set_int.insert(sym);
+  }
+
+  /**
+   * @param sym Sym to test existance of.
+   * @returns True if sym is in the SymStore.
+   */
+  inline bool contains(Sym<REAL> sym) { return this->syms_set_real.count(sym); }
+
+  /**
+   * @param sym Sym to test existance of.
+   * @returns True if sym is in the SymStore.
+   */
+  inline bool contains(Sym<INT> sym) { return this->syms_set_int.count(sym); }
 
   SymStore(){};
   ~SymStore(){};

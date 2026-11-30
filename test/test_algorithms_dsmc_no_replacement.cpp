@@ -8,9 +8,13 @@ TEST(DSMCCollisionCells, collision_cell_partition) {
   const int ny = 33;
   const int nz = 48;
 
-  auto [A, sycl_target, cell_count] =
+  auto [A, sycl_target_t, cell_count_t] =
       particle_loop_create_common(npart_cell, ndim, nx, ny, nz);
+  auto sycl_target = sycl_target_t;
+  const auto cell_count = cell_count_t;
+
   A->add_particle_dat(Sym<INT>("SPECIES_ID"), 1);
+  A->add_particle_dat(Sym<INT>("MASK"), 1);
   A->add_particle_dat(Sym<INT>("COLLISION_CELL"), 1);
 
   const int rank = sycl_target->comm_pair.rank_parent;
@@ -30,13 +34,16 @@ TEST(DSMCCollisionCells, collision_cell_partition) {
 
   particle_loop(
       A,
-      [=](auto INDEX, auto SPECIES_ID, auto COLLISION_CELL, auto RNG) {
+      [=](auto INDEX, auto SPECIES_ID, auto COLLISION_CELL, auto RNG,
+          auto MASK) {
         SPECIES_ID.at(0) =
             RNG.at(INDEX, 0) < 0.8 ? species_id_offset : species_id_offset + 1;
         COLLISION_CELL.at(0) = INDEX.layer % num_collision_cells;
+        MASK.at(0) = 0.5 < RNG.at(INDEX, 1) ? 0 : 1;
       },
       Access::read(ParticleLoopIndex{}), Access::write(Sym<INT>("SPECIES_ID")),
-      Access::write(Sym<INT>("COLLISION_CELL")), Access::read(rng_kernel))
+      Access::write(Sym<INT>("COLLISION_CELL")), Access::read(rng_kernel),
+      Access::write(Sym<INT>("MASK")))
       ->execute();
 
   std::vector<INT> species_ids(num_species);
@@ -56,13 +63,16 @@ TEST(DSMCCollisionCells, collision_cell_partition) {
 
   auto d_collision_cell_partition = collision_cell_partition->get_device();
 
-  ASSERT_EQ(d_collision_cell_partition.mesh_cell_count, cell_count);
+  ASSERT_EQ(d_collision_cell_partition.num_mesh_cells, cell_count);
   ASSERT_EQ(d_collision_cell_partition.max_num_collision_cells, 7);
   ASSERT_EQ(d_collision_cell_partition.max_num_species, 2);
 
   auto cdc_counts = std::make_shared<CellDatConst<int>>(
       sycl_target, cell_count, num_collision_cells, num_species);
   cdc_counts->fill(0);
+  auto cdc_counts_masked = std::make_shared<CellDatConst<int>>(
+      sycl_target, cell_count, num_collision_cells, num_species);
+  cdc_counts_masked->fill(0);
 
   particle_loop(
       aa,
@@ -73,6 +83,17 @@ TEST(DSMCCollisionCells, collision_cell_partition) {
       Access::read(Sym<INT>("SPECIES_ID")),
       Access::read(Sym<INT>("COLLISION_CELL")),
       Access::reduce(cdc_counts, Kernel::plus<int>()))
+      ->execute();
+
+  particle_loop(
+      aa,
+      [=](auto SPECIES_ID, auto MASK, auto COLLISION_CELL, auto CDC_COUNTS) {
+        CDC_COUNTS.combine(COLLISION_CELL.at(0),
+                           SPECIES_ID.at(0) - species_id_offset, MASK.at(0));
+      },
+      Access::read(Sym<INT>("SPECIES_ID")), Access::read(Sym<INT>("MASK")),
+      Access::read(Sym<INT>("COLLISION_CELL")),
+      Access::reduce(cdc_counts_masked, Kernel::plus<int>()))
       ->execute();
 
   ErrorPropagate ep(sycl_target);
@@ -114,99 +135,206 @@ TEST(DSMCCollisionCells, collision_cell_partition) {
 
   ASSERT_FALSE(ep.get_flag());
 
-  auto h_counts = cdc_counts->get_all_cells();
-
-  std::map<int, std::map<int, int>> correct_num_collisions_no_replacement00;
-  std::map<int, std::map<int, int>> correct_num_collisions_no_replacement01;
-  std::map<int, std::map<int, int>> correct_num_collisions_no_replacement11;
-  std::map<int, std::map<int, int>> correct_num_collisions_replacement00;
-  std::map<int, std::map<int, int>> correct_num_collisions_replacement01;
-  std::map<int, std::map<int, int>> correct_num_collisions_replacement11;
-
   int correct_max = 0;
-  for (int cellx = 0; cellx < cell_count; cellx++) {
-    for (int rx = 0; rx < num_collision_cells; rx++) {
-      for (int cx = 0; cx < num_species; cx++) {
-        correct_max = std::max(correct_max, h_counts.at(cellx)->at(rx, cx));
+
+  auto lambda_set_correct_max = [&](auto &h_counts) {
+    std::map<int, std::map<int, int>> correct_num_collisions_no_replacement00;
+    std::map<int, std::map<int, int>> correct_num_collisions_no_replacement01;
+    std::map<int, std::map<int, int>> correct_num_collisions_no_replacement11;
+    std::map<int, std::map<int, int>> correct_num_collisions_replacement00;
+    std::map<int, std::map<int, int>> correct_num_collisions_replacement01;
+    std::map<int, std::map<int, int>> correct_num_collisions_replacement11;
+
+    for (int cellx = 0; cellx < cell_count; cellx++) {
+      for (int rx = 0; rx < num_collision_cells; rx++) {
+        for (int cx = 0; cx < num_species; cx++) {
+          correct_max = std::max(correct_max, h_counts.at(cellx)->at(rx, cx));
+        }
       }
+    }
+  };
 
-      const int npart0 = h_counts.at(cellx)->at(rx, 0);
-      const int npart1 = h_counts.at(cellx)->at(rx, 1);
+  auto lambda_test_num_pairs = [&](auto &h_counts) {
+    std::map<int, std::map<int, int>> correct_num_collisions_no_replacement00;
+    std::map<int, std::map<int, int>> correct_num_collisions_no_replacement01;
+    std::map<int, std::map<int, int>> correct_num_collisions_no_replacement11;
+    std::map<int, std::map<int, int>> correct_num_collisions_replacement00;
+    std::map<int, std::map<int, int>> correct_num_collisions_replacement01;
+    std::map<int, std::map<int, int>> correct_num_collisions_replacement11;
 
-      correct_num_collisions_no_replacement00[cellx][rx] = npart0 / 2;
-      correct_num_collisions_no_replacement01[cellx][rx] =
-          std::min(npart0, npart1);
-      correct_num_collisions_no_replacement11[cellx][rx] = npart1 / 2;
+    for (int cellx = 0; cellx < cell_count; cellx++) {
+      for (int rx = 0; rx < num_collision_cells; rx++) {
 
-      constexpr int max_int = std::numeric_limits<int>::max();
-      correct_num_collisions_replacement00[cellx][rx] =
-          (npart0 > 1) ? max_int : 0;
-      correct_num_collisions_replacement01[cellx][rx] =
-          (npart0 > 0) && (npart1 > 0) ? max_int : 0;
-      correct_num_collisions_replacement11[cellx][rx] =
-          (npart1 > 1) ? max_int : 0;
+        const int npart0 = h_counts.at(cellx)->at(rx, 0);
+        const int npart1 = h_counts.at(cellx)->at(rx, 1);
+
+        correct_num_collisions_no_replacement00[cellx][rx] = npart0 / 2;
+        correct_num_collisions_no_replacement01[cellx][rx] =
+            std::min(npart0, npart1);
+        correct_num_collisions_no_replacement11[cellx][rx] = npart1 / 2;
+
+        constexpr int max_int = std::numeric_limits<int>::max();
+        correct_num_collisions_replacement00[cellx][rx] =
+            (npart0 > 1) ? max_int : 0;
+        correct_num_collisions_replacement01[cellx][rx] =
+            (npart0 > 0) && (npart1 > 0) ? max_int : 0;
+        correct_num_collisions_replacement11[cellx][rx] =
+            (npart1 > 1) ? max_int : 0;
+      }
     }
+
+    auto to_test_num_collisions_shape =
+        collision_cell_partition->get_collision_cell_num_pairs_shape();
+
+    auto to_test_num_collisions = std::make_shared<NDHostArray<int, 2>>(
+        sycl_target, to_test_num_collisions_shape);
+
+    collision_cell_partition->get_max_num_pairs(0 + species_id_offset,
+                                                0 + species_id_offset, false,
+                                                to_test_num_collisions);
+    for (int cellx = 0; cellx < cell_count; cellx++) {
+      for (int rx = 0; rx < num_collision_cells; rx++) {
+        ASSERT_EQ(to_test_num_collisions->at(cellx, rx),
+                  correct_num_collisions_no_replacement00.at(cellx).at(rx));
+      }
+    }
+    collision_cell_partition->get_max_num_pairs(0 + species_id_offset,
+                                                1 + species_id_offset, false,
+                                                to_test_num_collisions);
+    for (int cellx = 0; cellx < cell_count; cellx++) {
+      for (int rx = 0; rx < num_collision_cells; rx++) {
+        ASSERT_EQ(to_test_num_collisions->at(cellx, rx),
+                  correct_num_collisions_no_replacement01.at(cellx).at(rx));
+      }
+    }
+    collision_cell_partition->get_max_num_pairs(1 + species_id_offset,
+                                                1 + species_id_offset, false,
+                                                to_test_num_collisions);
+    for (int cellx = 0; cellx < cell_count; cellx++) {
+      for (int rx = 0; rx < num_collision_cells; rx++) {
+        ASSERT_EQ(to_test_num_collisions->at(cellx, rx),
+                  correct_num_collisions_no_replacement11.at(cellx).at(rx));
+      }
+    }
+
+    collision_cell_partition->get_max_num_pairs(0 + species_id_offset,
+                                                0 + species_id_offset, true,
+                                                to_test_num_collisions);
+    for (int cellx = 0; cellx < cell_count; cellx++) {
+      for (int rx = 0; rx < num_collision_cells; rx++) {
+        ASSERT_EQ(to_test_num_collisions->at(cellx, rx),
+                  correct_num_collisions_replacement00.at(cellx).at(rx));
+      }
+    }
+    collision_cell_partition->get_max_num_pairs(0 + species_id_offset,
+                                                1 + species_id_offset, true,
+                                                to_test_num_collisions);
+    for (int cellx = 0; cellx < cell_count; cellx++) {
+      for (int rx = 0; rx < num_collision_cells; rx++) {
+        ASSERT_EQ(to_test_num_collisions->at(cellx, rx),
+                  correct_num_collisions_replacement01.at(cellx).at(rx));
+      }
+    }
+    collision_cell_partition->get_max_num_pairs(1 + species_id_offset,
+                                                1 + species_id_offset, true,
+                                                to_test_num_collisions);
+    for (int cellx = 0; cellx < cell_count; cellx++) {
+      for (int rx = 0; rx < num_collision_cells; rx++) {
+        ASSERT_EQ(to_test_num_collisions->at(cellx, rx),
+                  correct_num_collisions_replacement11.at(cellx).at(rx));
+      }
+    }
+
+    ASSERT_EQ(correct_max,
+              collision_cell_partition->max_collision_cell_occupancy);
+  };
+
+  auto h_counts = cdc_counts->get_all_cells();
+  lambda_set_correct_max(h_counts);
+  lambda_test_num_pairs(h_counts);
+
+  auto particle_mask = std::make_shared<ParticleMask>(sycl_target);
+  particle_mask->reset(A);
+  particle_mask->set(A, Sym<INT>("MASK"), 0);
+
+  collision_cell_partition->construct(aa, particle_mask, collision_cell_counts,
+                                      Sym<INT>("SPECIES_ID"), 0,
+                                      Sym<INT>("COLLISION_CELL"), 0);
+
+  auto h_counts_masked = cdc_counts_masked->get_all_cells();
+  lambda_test_num_pairs(h_counts_masked);
+
+  {
+    auto particle_mask = std::make_shared<ParticleMask>(sycl_target);
+    particle_mask->reset(A);
+
+    collision_cell_partition->construct(
+        aa, particle_mask, collision_cell_counts, Sym<INT>("SPECIES_ID"), 0,
+        Sym<INT>("COLLISION_CELL"), 0);
+
+    ASSERT_EQ(collision_cell_partition->get_particle_mask(), particle_mask);
   }
 
-  std::vector<std::vector<int>> to_test_num_collisions;
-  collision_cell_partition->get_max_num_pairs(0 + species_id_offset,
-                                              0 + species_id_offset, false,
-                                              to_test_num_collisions);
-  for (int cellx = 0; cellx < cell_count; cellx++) {
-    for (int rx = 0; rx < num_collision_cells; rx++) {
-      ASSERT_EQ(to_test_num_collisions.at(cellx).at(rx),
-                correct_num_collisions_no_replacement00.at(cellx).at(rx));
-    }
-  }
-  collision_cell_partition->get_max_num_pairs(0 + species_id_offset,
-                                              1 + species_id_offset, false,
-                                              to_test_num_collisions);
-  for (int cellx = 0; cellx < cell_count; cellx++) {
-    for (int rx = 0; rx < num_collision_cells; rx++) {
-      ASSERT_EQ(to_test_num_collisions.at(cellx).at(rx),
-                correct_num_collisions_no_replacement01.at(cellx).at(rx));
-    }
-  }
-  collision_cell_partition->get_max_num_pairs(1 + species_id_offset,
-                                              1 + species_id_offset, false,
-                                              to_test_num_collisions);
-  for (int cellx = 0; cellx < cell_count; cellx++) {
-    for (int rx = 0; rx < num_collision_cells; rx++) {
-      ASSERT_EQ(to_test_num_collisions.at(cellx).at(rx),
-                correct_num_collisions_no_replacement11.at(cellx).at(rx));
-    }
+  {
+    auto collision_cell_num_pairs_shape =
+        collision_cell_partition->get_collision_cell_num_pairs_shape();
+
+    ASSERT_EQ(collision_cell_num_pairs_shape.shape[0], cell_count);
+    ASSERT_EQ(collision_cell_num_pairs_shape.shape[1],
+              collision_cell_partition->max_num_collision_cells);
   }
 
-  collision_cell_partition->get_max_num_pairs(0 + species_id_offset,
-                                              0 + species_id_offset, true,
-                                              to_test_num_collisions);
-  for (int cellx = 0; cellx < cell_count; cellx++) {
-    for (int rx = 0; rx < num_collision_cells; rx++) {
-      ASSERT_EQ(to_test_num_collisions.at(cellx).at(rx),
-                correct_num_collisions_replacement00.at(cellx).at(rx));
-    }
-  }
-  collision_cell_partition->get_max_num_pairs(0 + species_id_offset,
-                                              1 + species_id_offset, true,
-                                              to_test_num_collisions);
-  for (int cellx = 0; cellx < cell_count; cellx++) {
-    for (int rx = 0; rx < num_collision_cells; rx++) {
-      ASSERT_EQ(to_test_num_collisions.at(cellx).at(rx),
-                correct_num_collisions_replacement01.at(cellx).at(rx));
-    }
-  }
-  collision_cell_partition->get_max_num_pairs(1 + species_id_offset,
-                                              1 + species_id_offset, true,
-                                              to_test_num_collisions);
-  for (int cellx = 0; cellx < cell_count; cellx++) {
-    for (int rx = 0; rx < num_collision_cells; rx++) {
-      ASSERT_EQ(to_test_num_collisions.at(cellx).at(rx),
-                correct_num_collisions_replacement11.at(cellx).at(rx));
-    }
-  }
+  auto lambda_num_particles = [&](auto species_id) {
+    NDHostArraySharedPtr<int, 2> num_particles = nullptr;
+    collision_cell_partition->get_num_unmasked_particles(species_id,
+                                                         num_particles);
 
-  ASSERT_EQ(correct_max,
-            collision_cell_partition->max_collision_cell_occupancy);
+    NDLocalArraySharedPtr<int, 2> num_particles_to_test_ndla_device = nullptr;
+    collision_cell_partition->get_num_unmasked_particles(
+        species_id, num_particles_to_test_ndla_device);
+
+    NDHostArraySharedPtr<int, 2> num_particles_ndla = nullptr;
+    num_particles_to_test_ndla_device->get(num_particles_ndla);
+
+    auto ndla_correct_counts = std::make_shared<NDLocalArray<int, 2>>(
+        sycl_target, cell_count, num_collision_cells);
+    ndla_correct_counts->fill(0);
+
+    particle_loop(
+        aa,
+        [=](auto INDEX, auto SPECIES_ID, auto COLLISION_CELL,
+            auto NUM_PARTICLES) {
+          if (SPECIES_ID.at(0) == species_id) {
+            NUM_PARTICLES.fetch_add(INDEX.cell, COLLISION_CELL.at(0), 1);
+          }
+        },
+        Access::read(ParticleLoopIndex{}), Access::read(Sym<INT>("SPECIES_ID")),
+        Access::read(Sym<INT>("COLLISION_CELL")),
+        Access::add(ndla_correct_counts))
+        ->execute();
+
+    NDHostArraySharedPtr<int, 2> num_particles_correct = nullptr;
+    ndla_correct_counts->get(num_particles_correct);
+
+    for (int mesh_cellx = 0; mesh_cellx < cell_count; mesh_cellx++) {
+      for (int collision_cellx = 0; collision_cellx < num_collision_cells;
+           collision_cellx++) {
+
+        const int to_test = num_particles->at(mesh_cellx, collision_cellx);
+        const int correct =
+            num_particles_correct->at(mesh_cellx, collision_cellx);
+
+        ASSERT_EQ(to_test, correct);
+
+        const int to_test_ndla = num_particles->at(mesh_cellx, collision_cellx);
+
+        ASSERT_EQ(to_test_ndla, correct);
+      }
+    }
+  };
+
+  lambda_num_particles(species_id_offset + 0);
+  lambda_num_particles(species_id_offset + 1);
 
   sycl_target->free();
   A->domain->mesh->free();
@@ -220,8 +348,9 @@ TEST(DSMCCollisionCells, pair_sampler_no_replacement) {
   const int ny = 33;
   const int nz = 48;
 
-  auto [A, sycl_target, cell_count] =
+  auto [A, sycl_target_t, cell_count] =
       particle_loop_create_common(npart_cell, ndim, nx, ny, nz);
+  auto sycl_target = sycl_target_t;
   A->add_particle_dat(Sym<INT>("SPECIES_ID"), 1);
   A->add_particle_dat(Sym<INT>("COLLISION_CELL"), 1);
 
@@ -270,19 +399,20 @@ TEST(DSMCCollisionCells, pair_sampler_no_replacement) {
   auto pair_sampler_no_replacement =
       std::make_shared<DSMC::PairSamplerNoReplacement>(sycl_target, cell_count,
                                                        rng_function);
+  ASSERT_EQ(0, pair_sampler_no_replacement->get_num_pairs());
 
   // Sample no pairs and check output
-  std::vector<std::vector<int>> map_cells_to_counts(cell_count);
-  for (int cx = 0; cx < cell_count; cx++) {
-    const auto collision_cell_count = collision_cell_counts.at(cx);
-    map_cells_to_counts.at(cx).resize(collision_cell_count);
-    std::fill(map_cells_to_counts.at(cx).begin(),
-              map_cells_to_counts.at(cx).end(), 0);
-  }
+  auto map_cells_to_counts_shape =
+      collision_cell_partition->get_collision_cell_num_pairs_shape();
+
+  auto map_cells_to_counts = std::make_shared<NDHostArray<int, 2>>(
+      sycl_target, map_cells_to_counts_shape);
+  map_cells_to_counts->fill(0);
 
   pair_sampler_no_replacement->sample(collision_cell_partition,
                                       species_id_offset, species_id_offset + 1,
                                       map_cells_to_counts);
+  ASSERT_EQ(0, pair_sampler_no_replacement->get_num_pairs());
 
   auto d_no_pairs = pair_sampler_no_replacement->get_pair_list();
   ASSERT_EQ(d_no_pairs.max_pair_count, 0);
@@ -339,35 +469,43 @@ TEST(DSMCCollisionCells, pair_sampler_no_replacement) {
   const auto cell_count_t = cell_count;
   auto A_t = A;
   auto lambda_check = [&](const INT species_id_a, const INT species_id_b) {
-    std::vector<std::vector<int>> max_num_pairs_per_cell;
+    auto max_num_pairs_per_cell_shape =
+        collision_cell_partition->get_collision_cell_num_pairs_shape();
+
+    auto max_num_pairs_per_cell = std::make_shared<NDHostArray<int, 2>>(
+        sycl_target, max_num_pairs_per_cell_shape);
+
     collision_cell_partition->get_max_num_pairs(species_id_a, species_id_b,
                                                 false, max_num_pairs_per_cell);
 
     std::vector<int> num_pairs_per_mesh_cell(cell_count_t);
     std::fill(num_pairs_per_mesh_cell.begin(), num_pairs_per_mesh_cell.end(),
               0);
+    INT npair_total = 0;
+
+    map_cells_to_counts->fill(0);
 
     for (int cx = 0; cx < cell_count_t; cx++) {
       const auto collision_cell_count = collision_cell_counts.at(cx);
-      map_cells_to_counts.at(cx).resize(collision_cell_count);
-      std::fill(map_cells_to_counts.at(cx).begin(),
-                map_cells_to_counts.at(cx).end(), 0);
 
       int npair = 0;
       for (int rx = 0; rx < collision_cell_count; rx++) {
-        const int max_num_pairs = max_num_pairs_per_cell.at(cx).at(rx);
+        const int max_num_pairs = max_num_pairs_per_cell->at(cx, rx);
         if (max_num_pairs > 0) {
           std::uniform_int_distribution<int> rng_int(0, max_num_pairs);
           const int num_pairs_to_sample = rng_int(rng_state);
-          map_cells_to_counts.at(cx).at(rx) = num_pairs_to_sample;
+          map_cells_to_counts->at(cx, rx) = num_pairs_to_sample;
           npair += num_pairs_to_sample;
         }
       }
       num_pairs_per_mesh_cell.at(cx) = npair;
+      npair_total += npair;
     }
 
     pair_sampler_no_replacement->sample(collision_cell_partition, species_id_a,
                                         species_id_b, map_cells_to_counts);
+
+    ASSERT_EQ(npair_total, pair_sampler_no_replacement->get_num_pairs());
 
     auto h_pair_list = pair_sampler_no_replacement->get_host_pair_list();
 
@@ -489,13 +627,13 @@ TEST(DSMCCollisionCells, pair_sampler_no_replacement_correctness) {
                                                        rng_function);
 
   // Sample no pairs and check output
-  std::vector<std::vector<int>> map_cells_to_counts(cell_count);
-  for (int cx = 0; cx < cell_count; cx++) {
-    const auto collision_cell_count = collision_cell_counts.at(cx);
-    map_cells_to_counts.at(cx).resize(collision_cell_count);
-    std::fill(map_cells_to_counts.at(cx).begin(),
-              map_cells_to_counts.at(cx).end(), 0);
-  }
+  auto map_cells_to_counts_shape =
+      collision_cell_partition->get_collision_cell_num_pairs_shape();
+
+  auto map_cells_to_counts = std::make_shared<NDHostArray<int, 2>>(
+      sycl_target, map_cells_to_counts_shape);
+
+  map_cells_to_counts->fill(0);
 
   // Get a linear index for each particle for species/collision cell.
   auto cdc_counts = std::make_shared<CellDatConst<int>>(
@@ -529,22 +667,24 @@ TEST(DSMCCollisionCells, pair_sampler_no_replacement_correctness) {
   }
 
   auto lambda_check = [&](const INT species_id_a, const INT species_id_b) {
-    std::vector<std::vector<int>> max_num_pairs_per_cell;
+    auto max_num_pairs_per_cell_shape =
+        collision_cell_partition->get_collision_cell_num_pairs_shape();
+    auto max_num_pairs_per_cell = std::make_shared<NDHostArray<int, 2>>(
+        sycl_target, max_num_pairs_per_cell_shape);
+
     collision_cell_partition->get_max_num_pairs(species_id_a, species_id_b,
                                                 false, max_num_pairs_per_cell);
 
+    map_cells_to_counts->fill(0);
     for (int cx = 0; cx < cell_count; cx++) {
       const auto collision_cell_count = collision_cell_counts.at(cx);
-      map_cells_to_counts.at(cx).resize(collision_cell_count);
-      std::fill(map_cells_to_counts.at(cx).begin(),
-                map_cells_to_counts.at(cx).end(), 0);
 
       for (int rx = 0; rx < collision_cell_count; rx++) {
-        const int max_num_pairs = max_num_pairs_per_cell.at(cx).at(rx);
+        const int max_num_pairs = max_num_pairs_per_cell->at(cx, rx);
         if (max_num_pairs > 0) {
           std::uniform_int_distribution<int> rng_int(0, max_num_pairs - 1);
           const int num_pairs_to_sample = rng_int(rng_state);
-          map_cells_to_counts.at(cx).at(rx) = num_pairs_to_sample;
+          map_cells_to_counts->at(cx, rx) = num_pairs_to_sample;
         }
       }
     }
@@ -692,13 +832,13 @@ TEST(DSMCCollisionCells, pair_sampler_no_replacement_bias) {
                                                        rng_function);
 
   // Sample no pairs and check output
-  std::vector<std::vector<int>> map_cells_to_counts(cell_count);
-  for (int cx = 0; cx < cell_count; cx++) {
-    const auto collision_cell_count = collision_cell_counts.at(cx);
-    map_cells_to_counts.at(cx).resize(collision_cell_count);
-    std::fill(map_cells_to_counts.at(cx).begin(),
-              map_cells_to_counts.at(cx).end(), 0);
-  }
+  auto map_cells_to_counts_shape =
+      collision_cell_partition->get_collision_cell_num_pairs_shape();
+
+  auto map_cells_to_counts = std::make_shared<NDHostArray<int, 2>>(
+      sycl_target, map_cells_to_counts_shape);
+
+  map_cells_to_counts->fill(0);
 
   // Get a linear index for each particle for species/collision cell.
   auto cdc_counts = std::make_shared<CellDatConst<int>>(
@@ -732,19 +872,21 @@ TEST(DSMCCollisionCells, pair_sampler_no_replacement_bias) {
   }
 
   auto lambda_check = [&](const INT species_id_a, const INT species_id_b) {
-    std::vector<std::vector<int>> max_num_pairs_per_cell;
+    auto max_num_pairs_shape =
+        collision_cell_partition->get_collision_cell_num_pairs_shape();
+    auto max_num_pairs_per_cell =
+        std::make_shared<NDHostArray<int, 2>>(sycl_target, max_num_pairs_shape);
+
     collision_cell_partition->get_max_num_pairs(species_id_a, species_id_b,
                                                 false, max_num_pairs_per_cell);
 
+    map_cells_to_counts->fill(0);
     for (int cx = 0; cx < cell_count; cx++) {
       const auto collision_cell_count = collision_cell_counts.at(cx);
-      map_cells_to_counts.at(cx).resize(collision_cell_count);
-      std::fill(map_cells_to_counts.at(cx).begin(),
-                map_cells_to_counts.at(cx).end(), 0);
 
       for (int rx = 0; rx < collision_cell_count; rx++) {
-        const int max_num_pairs = max_num_pairs_per_cell.at(cx).at(rx);
-        map_cells_to_counts.at(cx).at(rx) = max_num_pairs;
+        const int max_num_pairs = max_num_pairs_per_cell->at(cx, rx);
+        map_cells_to_counts->at(cx, rx) = max_num_pairs;
       }
     }
 
@@ -795,7 +937,7 @@ TEST(DSMCCollisionCells, pair_sampler_no_replacement_bias) {
            collision_cellx++) {
 
         const int max_num_pairs =
-            max_num_pairs_per_cell.at(mesh_cellx).at(collision_cellx);
+            max_num_pairs_per_cell->at(mesh_cellx, collision_cellx);
 
         for (int speciesx : {species_id_a, species_id_b}) {
           const int num_particles =

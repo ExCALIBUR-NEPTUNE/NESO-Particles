@@ -2,7 +2,15 @@
 #define _NESO_PARTICLES_CELL_DAT_CONST_H_
 
 #include "../loop/particle_loop_base.hpp"
+#include "../pair_loop/particle_pair_loop_base.hpp"
 #include "cell_data.hpp"
+
+/**
+ * @defgroup particle_loop_cell_dat_const CellDatConst
+ * @ingroup particle_loop
+ * @details A CellDatConst is a 2D matrix per mesh cell where all mesh cells
+ * have a matrix with the same number of rows and columns.
+ */
 
 namespace NESO::Particles {
 
@@ -43,6 +51,8 @@ namespace Access::CellDatConst {
 /**
  * Access:CellDatConst::Read<T> is a kernel argument type for accessing
  * CellDatConst data in a kernel.
+ *
+ * @ingroup particle_loop_cell_dat_const
  */
 template <typename T> struct Read {
   /// Pointer to underlying data for the array.
@@ -58,6 +68,8 @@ template <typename T> struct Read {
 /**
  * Access:CellDatConst::Write<T> is a kernel argument type for accessing
  * CellDatConst data in a kernel.
+ *
+ * @ingroup particle_loop_cell_dat_const
  */
 template <typename T> struct Write {
   /// Pointer to underlying data for the array.
@@ -71,6 +83,8 @@ template <typename T> struct Write {
 /**
  * Access:CellDatConst::Add<T> is a kernel argument type for accessing
  * CellDatConst data in a kernel.
+ *
+ * @ingroup particle_loop_cell_dat_const
  */
 template <typename T> struct Add {
   /// Pointer to underlying data for the array.
@@ -85,6 +99,8 @@ template <typename T> struct Add {
 /**
  * Access:CellDatConst::Min<T> is a kernel argument type for accessing
  * CellDatConst data in a kernel.
+ *
+ * @ingroup particle_loop_cell_dat_const
  */
 template <typename T> struct Min {
   /// Pointer to underlying data for the array.
@@ -99,6 +115,8 @@ template <typename T> struct Min {
 /**
  * Access:CellDatConst::Max<T> is a kernel argument type for accessing
  * CellDatConst data in a kernel.
+ *
+ * @ingroup particle_loop_cell_dat_const
  */
 template <typename T> struct Max {
   /// Pointer to underlying data for the array.
@@ -112,6 +130,8 @@ template <typename T> struct Max {
 
 /**
  * Kernel type for Reduction for CellDatConst.
+ *
+ * @ingroup particle_loop_cell_dat_const
  */
 template <typename T, typename OP> struct Reduction {
   Reduction() = default;
@@ -410,7 +430,7 @@ inline void reduction_finalise(sycl::nd_item<2> &idx,
         ptr[local_sycl_index + offset] =
             binop(current, ptr[local_sycl_index + offset + s]);
       }
-      idx.barrier(sycl::access::fence_space::local_space);
+      sycl::group_barrier(idx.get_group());
     }
     if (local_sycl_index == 0) {
       T *d_ptr = a.ptr + iterationx.cellx * num_elements + ex;
@@ -419,7 +439,7 @@ inline void reduction_finalise(sycl::nd_item<2> &idx,
 
     // ACPP omp.accelerated seems to not generate the correct loops if this
     // barrier is missing.
-    idx.barrier(sycl::access::fence_space::local_space);
+    sycl::group_barrier(idx.get_group());
   }
 }
 
@@ -492,7 +512,7 @@ pre_loop(ParticleLoopGlobalInfo *global_info,
                   const T value = static_cast<T>(ex * local_sycl_index) + 1;
                   loop_arg.la[index] = value;
                 }
-                idx.barrier(sycl::access::fence_space::local_space);
+                sycl::group_barrier(idx.get_group());
                 reduction_finalise<T, OP>(idx, iterationx, loop_arg_kernel);
               });
         })
@@ -537,6 +557,90 @@ pre_loop(ParticleLoopGlobalInfo *global_info,
 
 } // namespace ParticleLoopImplementation
 
+namespace ParticlePairLoopImplementation {
+
+/**
+ * Function to create the kernel argument for CellDatConst read
+ * access in a pair loop.
+ */
+template <typename T>
+inline void create_kernel_arg(
+    [[maybe_unused]] ParticlePairLoopIteration &iteration,
+    [[maybe_unused]] ParticleLoopImplementation::ParticleLoopIteration
+        &iteration_particle,
+    CellDatConstDeviceTypeConst<T> &rhs, Access::CellDatConst::Read<T> &lhs) {
+
+  T const *ptr = rhs.ptr + iteration_particle.cellx * rhs.stride;
+  lhs.ptr = ptr;
+  lhs.nrow = rhs.nrow;
+}
+
+/**
+ * Function to create the kernel argument for CellDatConst add
+ * access in a pair loop.
+ */
+template <typename T>
+inline void create_kernel_arg(
+    [[maybe_unused]] ParticlePairLoopIteration &iteration,
+    [[maybe_unused]] ParticleLoopImplementation::ParticleLoopIteration
+        &iteration_particle,
+    CellDatConstDeviceType<T> &rhs, Access::CellDatConst::Write<T> &lhs) {
+
+  T *ptr = rhs.ptr + iteration_particle.cellx * rhs.stride;
+  lhs.ptr = ptr;
+  lhs.nrow = rhs.nrow;
+}
+
+/**
+ * Function to create the kernel argument for CellDatConst add
+ * access in a pair loop.
+ */
+template <typename T>
+inline void create_kernel_arg(
+    [[maybe_unused]] ParticlePairLoopIteration &iteration,
+    [[maybe_unused]] ParticleLoopImplementation::ParticleLoopIteration
+        &iteration_particle,
+    CellDatConstDeviceType<T> &rhs, Access::CellDatConst::Add<T> &lhs) {
+
+  T *ptr = rhs.ptr + iteration_particle.cellx * rhs.stride;
+  lhs.ptr = ptr;
+  lhs.nrow = rhs.nrow;
+}
+
+/**
+ * Function to create the kernel argument for CellDatConst min
+ * access in a pair loop.
+ */
+template <typename T>
+inline void create_kernel_arg(
+    [[maybe_unused]] ParticlePairLoopIteration &iteration,
+    [[maybe_unused]] ParticleLoopImplementation::ParticleLoopIteration
+        &iteration_particle,
+    CellDatConstDeviceType<T> &rhs, Access::CellDatConst::Min<T> &lhs) {
+
+  T *ptr = rhs.ptr + iteration_particle.cellx * rhs.stride;
+  lhs.ptr = ptr;
+  lhs.nrow = rhs.nrow;
+}
+
+/**
+ * Function to create the kernel argument for CellDatConst max
+ * access in a pair loop.
+ */
+template <typename T>
+inline void create_kernel_arg(
+    [[maybe_unused]] ParticlePairLoopIteration &iteration,
+    [[maybe_unused]] ParticleLoopImplementation::ParticleLoopIteration
+        &iteration_particle,
+    CellDatConstDeviceType<T> &rhs, Access::CellDatConst::Max<T> &lhs) {
+
+  T *ptr = rhs.ptr + iteration_particle.cellx * rhs.stride;
+  lhs.ptr = ptr;
+  lhs.nrow = rhs.nrow;
+}
+
+} // namespace ParticlePairLoopImplementation
+
 namespace Private {
 template <typename T>
 inline CellDatConstDeviceType<T>
@@ -547,9 +651,14 @@ cell_dat_const_impl_get(CellDatConstSharedPtr<T> cell_dat_const);
  *  Container that allocates on the device a matrix of fixed size nrow X ncol
  *  for N cells. Data stored in column major format. i.e. Data order from
  *  slowest to fastest is: cell, column, row.
+ *
+ *  @ingroup particle_loop_cell_dat_const
  */
 template <typename T> class CellDatConst {
   template <typename KERNEL, typename... ARGS> friend class ParticleLoop;
+  template <typename KERNEL, typename... ARGS>
+  friend class ReductionLoopCellwiseBins;
+
   friend CellDatConstDeviceTypeConst<T>
   ParticleLoopImplementation::create_loop_arg<T>(
       ParticleLoopImplementation::ParticleLoopGlobalInfo *global_info,

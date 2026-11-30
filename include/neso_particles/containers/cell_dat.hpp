@@ -4,6 +4,14 @@
 #include "../loop/particle_loop_base.hpp"
 #include "cell_data.hpp"
 
+/**
+ * @defgroup particle_loop_cell_dat CellDat
+ * @ingroup particle_loop
+ * @details The CellDat object is a 2D matrix per mesh cell with a variable
+ * number of rows across mesh cells and a fixed number of columns across all
+ * mesh cells.
+ */
+
 namespace NESO::Particles {
 
 class ParticlePacker;
@@ -16,6 +24,7 @@ namespace Access::CellDat {
 
 /**
  * Access:CellDat::Read<T> read access cellwise.
+ * @ingroup particle_loop_cell_dat
  */
 template <typename T> struct Read {
   /// Pointer to underlying data for the array.
@@ -29,6 +38,7 @@ template <typename T> struct Read {
 
 /**
  * Access:CellDat::Add<T> add access cellwise.
+ * @ingroup particle_loop_cell_dat
  */
 template <typename T> struct Add {
   /// Pointer to underlying data for the array.
@@ -42,6 +52,7 @@ template <typename T> struct Add {
 
 /**
  * Access:CellDat::Add<T> write access cellwise.
+ * @ingroup particle_loop_cell_dat
  */
 template <typename T> struct Write {
   /// Pointer to underlying data for the array.
@@ -120,6 +131,8 @@ template <typename T> class SymVectorPointerCache;
  * Store data on each cell where the number of columns required per cell is
  * constant but the number of rows is variable. Data is stored in a column
  * major manner with a new device pointer per column.
+ *
+ * @ingroup particle_loop_cell_dat
  */
 template <typename T> class CellDat {
   // This allows the ParticleLoop to access the implementation methods.
@@ -532,23 +545,23 @@ public:
    * Get the contents of a provided cell on the host as a CellData instance.
    *
    * @param cell Cell to get data from.
-   * @param cell_data CellDataT instance to populate, must be sufficiently
+   * @param cell_data CellData instance to populate, must be sufficiently
    * sized.
    * @param event_stack EventStack instance to call wait on for copy.
    */
-  inline void get_cell_async(const int cell, CellDataT<T> &cell_data,
+  inline void get_cell_async(const int cell, CellData<T> cell_data,
                              EventStack &event_stack) {
     auto t0 = profile_timestamp();
 
-    NESOASSERT(cell_data.nrow >= this->nrow[cell],
+    NESOASSERT(cell_data->nrow >= this->nrow[cell],
                "CellDataT has insufficent number of rows");
-    NESOASSERT(cell_data.ncol >= this->ncol,
+    NESOASSERT(cell_data->ncol >= this->ncol,
                "CellDataT has insufficent number of columns");
 
     if (this->nrow[cell] > 0) {
       for (int colx = 0; colx < this->ncol; colx++) {
         event_stack.push(this->sycl_target->queue.memcpy(
-            cell_data.get_column_ptr(colx),
+            cell_data->get_column_ptr(colx),
             this->h_ptr_cols[cell * this->ncol + colx],
             this->nrow[cell] * sizeof(T)));
       }
@@ -596,15 +609,15 @@ public:
    * @param cell_data New cell data to set.
    * @param event_stack EventStack instance to wait on.
    */
-  inline void set_cell_async(const int cell, CellDataT<T> &cell_data,
+  inline void set_cell_async(const int cell, CellData<T> cell_data,
                              EventStack &event_stack) {
     auto t0 = profile_timestamp();
     if (this->write_callback) {
       this->write_callback(0);
     }
-    NESOASSERT(cell_data.nrow >= this->nrow[cell],
+    NESOASSERT(cell_data->nrow >= this->nrow[cell],
                "CellData as insuffient row count.");
-    NESOASSERT(cell_data.ncol >= this->ncol,
+    NESOASSERT(cell_data->ncol >= this->ncol,
                "CellData as insuffient column count.");
 
     if (this->nrow[cell] > 0) {
@@ -612,7 +625,7 @@ public:
 
         event_stack.push(this->sycl_target->queue.memcpy(
             this->h_ptr_cols[cell * this->ncol + colx],
-            cell_data.get_column_ptr(colx), this->nrow[cell] * sizeof(T)));
+            cell_data->get_column_ptr(colx), this->nrow[cell] * sizeof(T)));
       }
     }
 
@@ -664,6 +677,8 @@ public:
 
 extern template class CellDat<REAL>;
 extern template class CellDat<INT>;
+
+template <typename T> using CellDatSharedPtr = std::shared_ptr<CellDat<T>>;
 
 } // namespace NESO::Particles
 

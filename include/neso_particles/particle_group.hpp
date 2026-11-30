@@ -34,6 +34,10 @@ struct TestParticleGroup;
 class DescendantProducts;
 class ParticleSubGroup;
 class ParticleGroupTemporary;
+class ParticleGroup;
+struct ParticleLinearIndexDevice;
+ParticleLinearIndexDevice
+get_particle_linear_index_device(std::shared_ptr<ParticleGroup> particle_group);
 namespace ParticleSubGroupImplementation {
 class SubGroupSelector;
 class SubGroupSelectorBase;
@@ -46,6 +50,7 @@ inline void pre_loop(ParticleLoopGlobalInfo *global_info,
 template <typename T>
 inline void pre_loop(ParticleLoopGlobalInfo *global_info,
                      Access::Write<SymVector<T> *> &arg);
+class ParticleLoopIterationSetCache;
 } // namespace ParticleLoopImplementation
 
 namespace Private {
@@ -103,7 +108,9 @@ struct ParticleDatVersionT {
 
 /**
  *  Fundamentally a ParticleGroup is a collection of ParticleDats, domain and a
- *  compute device.
+ *  compute device. This is the main container for particles.
+ *
+ *  @ingroup neso_particles_core_particle_group
  */
 class ParticleGroup {
   friend class ParticleSubGroupImplementation::SubGroupSelector;
@@ -114,6 +121,7 @@ class ParticleGroup {
   friend class SymVector<INT>;
   friend class ParticleGroupTemporary;
   friend struct TestParticleGroup;
+  template <typename KERNEL, typename... ARGS> friend class ParticleLoop;
   template <typename T>
   friend inline void ParticleLoopImplementation::pre_loop(
       ParticleLoopImplementation::ParticleLoopGlobalInfo *global_info,
@@ -126,6 +134,8 @@ class ParticleGroup {
   get_sym_vector_cache_dispatch(ParticleGroup *particle_group,
                                 ParticleSubGroup *particle_sub_group);
   friend INT *Private::get_npart_cell_es_device_ptr(
+      std::shared_ptr<ParticleGroup> particle_group);
+  friend ParticleLinearIndexDevice get_particle_linear_index_device(
       std::shared_ptr<ParticleGroup> particle_group);
 
 protected:
@@ -326,6 +336,9 @@ protected:
   /// Cached pointers for SymVector to use.
   std::shared_ptr<SymVectorPointerCacheDispatch>
       sym_vector_pointer_cache_dispatch;
+  // Cached iteration sets for ParticleLoop to use.
+  std::shared_ptr<ParticleLoopImplementation::ParticleLoopIterationSetCache>
+      particle_loop_iteration_set_cache;
 
   // Are we printing debug information about when sub groups are recreated.
   std::size_t debug_sub_group_create{0};
@@ -346,13 +359,7 @@ protected:
 #ifdef NESO_PARTICLES_TEST_COMPILATION
 public:
 #endif
-  inline void invalidate_group_version() {
-    this->particle_group_version++;
-    // Ensure this value is never 0.
-    if (this->particle_group_version == 0) {
-      this->particle_group_version++;
-    }
-  }
+  void invalidate_group_version();
 #ifdef NESO_PARTICLES_TEST_COMPILATION
 protected:
 #endif
@@ -429,33 +436,7 @@ public:
    * temporary.
    */
   ParticleGroup(DomainSharedPtr domain, ParticleSpec &particle_spec,
-                SYCLTargetSharedPtr sycl_target, const bool is_temporary)
-      : is_temporary(is_temporary), ncell(domain->mesh->get_cell_count()),
-        npart_local(0), h_npart_cell(sycl_target, 1),
-        d_npart_cell(sycl_target, 1), particle_group_version(1),
-        particle_group_pointer_map(std::make_shared<ParticleGroupPointerMap>(
-            sycl_target, &this->particle_dats_real, &this->particle_dats_int)),
-        domain(domain), sycl_target(sycl_target),
-        layer_compressor(sycl_target, ncell, particle_dats_real,
-                         particle_dats_int, particle_group_pointer_map),
-        cell_move_ctx(sycl_target, layer_compressor,
-                      particle_group_pointer_map) {
-    if (!this->is_temporary) {
-      const std::string name = "NESO_PARTICLES_NPART_CELL_HINT";
-      if (!this->sycl_target->parameters->contains(name)) {
-        auto v = std::make_shared<SizeTParameter>();
-        v->value = get_env_size_t(name, 0);
-        this->sycl_target->parameters->set(name, v);
-      }
-      auto v = this->sycl_target->parameters->get<SizeTParameter>(name);
-      this->npart_cell_hint = v->value;
-    }
-    this->global_move_ctx = std::make_shared<GlobalMove>(
-        sycl_target,
-        domain->mesh->get_mesh_hierarchy()->global_move_communication,
-        layer_compressor, this->particle_group_pointer_map);
-    this->setup_internal(domain, particle_spec, sycl_target);
-  }
+                SYCLTargetSharedPtr sycl_target, const bool is_temporary);
 
   /**
    * Construct a new ParticleGroup.
@@ -487,11 +468,18 @@ public:
   /**
    * Add a new ParticleDat by specifying the Sym and number of components.
    *
-   * @param sym Sym<INT> or Sym<REAL> for new ParticleDat.
-   * @param int ncomp Number of components for the new ParticleDat.
+   * @param sym Sym<REAL> for new ParticleDat.
+   * @param ncomp Number of components for the new ParticleDat.
    */
-  template <typename T>
-  inline void add_particle_dat(const Sym<T> sym, const int ncomp);
+  void add_particle_dat(const Sym<REAL> sym, const int ncomp);
+
+  /**
+   * Add a new ParticleDat by specifying the Sym and number of components.
+   *
+   * @param sym Sym<INT> for new ParticleDat.
+   * @param ncomp Number of components for the new ParticleDat.
+   */
+  void add_particle_dat(const Sym<INT> sym, const int ncomp);
 
   /**
    *  Add particles to the ParticleGroup. Any rank may add particles that exist
@@ -512,20 +500,32 @@ public:
   template <typename U> inline void add_particles(U particle_data);
 
   /**
-   *  Add particles only to this MPI rank. It is assumed that the added
-   *  particles are in the domain region owned by this MPI rank. If not, see
-   *  `ParticleGroup::add_particles`.
+   * Add particles only to this MPI rank. It is assumed that the added
+   * particles are in the domain region owned by this MPI rank. If not, see
+   * `ParticleGroup::add_particles`.
    *
-   *  @param particle_data New particles to add.
+   * Particle properties which exist in the passed particle data and the
+   * particle group are copied as properties for new particles. Particle
+   * properties which exist in the passed particle data and not in the
+   * ParticleGroup are ignored. Properties for which no particle data is passed
+   * are zeroed for the new particles.
+   *
+   * @param particle_data New particles to add.
    */
   void add_particles_local(ParticleSet &particle_data);
 
   /**
-   *  Add particles only to this MPI rank. It is assumed that the added
-   *  particles are in the domain region owned by this MPI rank. If not, see
-   *  `ParticleGroup::add_particles`.
+   * Add particles only to this MPI rank. It is assumed that the added
+   * particles are in the domain region owned by this MPI rank. If not, see
+   * `ParticleGroup::add_particles`.
    *
-   *  @param particle_data New particles to add.
+   * Particle properties which exist in the passed particle data and the
+   * particle group are copied as properties for new particles. Particle
+   * properties which exist in the passed particle data and not in the
+   * ParticleGroup are ignored. Properties for which no particle data is passed
+   * are zeroed for the new particles.
+   *
+   * @param particle_data New particles to add.
    */
   void add_particles_local(ParticleSetSharedPtr particle_data);
 
@@ -536,14 +536,16 @@ protected:
 
 public:
   /**
-   *  Add particles only to this MPI rank. It is assumed that the added
-   *  particles are in the domain region owned by this MPI rank. If not, see
-   *  `ParticleGroup::add_particles`. Particle properties which exist on the
-   *  ParticleGroup and not in the ProductMatrix will be zero initialised.
-   *  Particle properties which exist on the ProductMatrix and not in the
-   *  ParticleGroup will be ignored.
+   * Add particles only to this MPI rank. It is assumed that the added
+   * particles are in the domain region owned by this MPI rank. If not, see
+   * `ParticleGroup::add_particles`. Particle properties which exist on the
+   * ParticleGroup and not in the ProductMatrix will be zero initialised.
+   * Particle properties which exist on the ProductMatrix and not in the
+   * ParticleGroup will be ignored. All other properties exist in both the
+   * product matrix and particle group and are used to initialise new particles
+   * in the particle group.
    *
-   *  @param product_matrix New particles to add.
+   * @param product_matrix New particles to add.
    */
   void add_particles_local(std::shared_ptr<ProductMatrix> product_matrix);
 
@@ -566,7 +568,7 @@ public:
    *  always refer to particles in the parent ParticleGroup.
    *
    *  @param descendant_products New particles to add.
-   *  @param source_particleGroup Alternative ParticleGroup to use as the set
+   *  @param source_particle_group Alternative ParticleGroup to use as the set
    *  of parent particles. The descendant_products parent indices must have
    *  been created with this ParticleGroup. By default no alternative
    *  ParticleGroup is specified and the parents are assumed to be in the
@@ -620,9 +622,7 @@ public:
    *  @param sym Symbol of ParticleDat.
    *  @returns True if ParticleDat exists on this ParticleGroup.
    */
-  inline bool contains_dat(Sym<REAL> sym) {
-    return (bool)this->particle_dats_real.count(sym);
-  }
+  bool contains_dat(Sym<REAL> sym);
 
   /**
    *  Determine if the ParticleGroup contains a ParticleDat of a given name.
@@ -630,9 +630,7 @@ public:
    *  @param sym Symbol of ParticleDat.
    *  @returns True if ParticleDat exists on this ParticleGroup.
    */
-  inline bool contains_dat(Sym<INT> sym) {
-    return (bool)this->particle_dats_int.count(sym);
-  }
+  bool contains_dat(Sym<INT> sym);
 
   /**
    * Determine if the ParticleGroup contains a ParticleDat with a given sym and
@@ -642,34 +640,37 @@ public:
    * @param ncomp Number of components the dat should have.
    * @returns True if a dat with the specified number of components is held.
    */
-  template <typename T> inline bool contains_dat(Sym<T> sym, const int ncomp) {
-    if (!this->contains_dat(sym)) {
-      return false;
-    } else {
-      return this->get_dat(sym)->ncomp == ncomp;
-    }
-  }
+  bool contains_dat(Sym<REAL> sym, const int ncomp);
 
   /**
-   * Template for get_dat method called like:
+   * Determine if the ParticleGroup contains a ParticleDat with a given sym and
+   * number of components.
+   *
+   * @param sym Sym<REAL> or Sym<INT> to check existence of.
+   * @param ncomp Number of components the dat should have.
+   * @returns True if a dat with the specified number of components is held.
+   */
+  bool contains_dat(Sym<INT> sym, const int ncomp);
+
+  /**
    * ParticleGroup::get_dat(Sym<REAL>("POS")) for a real valued ParticleDat.
    *
-   * @param name Name of ParticleDat.
+   * @param sym Sym of ParticleDat to retrieve.
    * @param check_exists Check if the dat exists, default true.
    * @returns ParticleDatSharedPtr<T> particle dat.
    */
-  template <typename T>
-  inline ParticleDatSharedPtr<T> get_dat(Sym<T> sym,
-                                         const bool check_exists = true) {
-    if (check_exists) {
-      const bool dat_exists = this->contains_dat(sym);
-      NESOASSERT(dat_exists,
-                 "This ParticleGroup does not contain the requested dat: " +
-                     sym.name);
-    }
+  ParticleDatSharedPtr<REAL> get_dat(Sym<REAL> sym,
+                                     const bool check_exists = true);
 
-    return (*this)[sym];
-  }
+  /**
+   * ParticleGroup::get_dat(Sym<REAL>("POS")) for a real valued ParticleDat.
+   *
+   * @param sym Sym of ParticleDat to retrieve.
+   * @param check_exists Check if the dat exists, default true.
+   * @returns ParticleDatSharedPtr<T> particle dat.
+   */
+  ParticleDatSharedPtr<INT> get_dat(Sym<INT> sym,
+                                    const bool check_exists = true);
 
   /**
    *  Users are recomended to use "get_dat" instead.
@@ -677,18 +678,15 @@ public:
    *
    *  @param sym Sym<REAL> of ParticleDat to access.
    */
-  inline ParticleDatSharedPtr<REAL> &operator[](Sym<REAL> sym) {
-    return this->particle_dats_real.at(sym);
-  };
+  ParticleDatSharedPtr<REAL> &operator[](Sym<REAL> sym);
+
   /**
    *  Users are recomended to use "get_dat" instead.
    *  Enables access to the ParticleDat instances using the subscript operators.
    *
    *  @param sym Sym<INT> of ParticleDat to access.
    */
-  inline ParticleDatSharedPtr<INT> &operator[](Sym<INT> sym) {
-    return this->particle_dats_int.at(sym);
-  };
+  ParticleDatSharedPtr<INT> &operator[](Sym<INT> sym);
 
   /**
    *  Get a CellData instance that holds all the particle data for a
@@ -698,9 +696,7 @@ public:
    *  @param cell Cell index to access.
    *  @returns CellData for requested cell.
    */
-  inline CellData<REAL> get_cell(Sym<REAL> sym, const int cell) {
-    return particle_dats_real[sym]->cell_dat.get_cell(cell);
-  }
+  CellData<REAL> get_cell(Sym<REAL> sym, const int cell);
 
   /**
    *  Get a CellData instance that holds all the particle data for a
@@ -710,9 +706,7 @@ public:
    *  @param cell Cell index to access.
    *  @returns CellData for requested cell.
    */
-  inline CellData<INT> get_cell(Sym<INT> sym, const int cell) {
-    return particle_dats_int[sym]->cell_dat.get_cell(cell);
-  }
+  CellData<INT> get_cell(Sym<INT> sym, const int cell);
 
   /**
    * Clear all particles from the ParticleGroup on the calling MPI rank.
@@ -742,7 +736,7 @@ public:
    *  Remove all the particles particles from the ParticleGroup which are
    *  members of a ParticleSubGroup.
    *
-   *  @param particle_sub_group.
+   *  @param particle_sub_group Description of particles to remove.
    */
   void remove_particles(std::shared_ptr<ParticleSubGroup> particle_sub_group);
 
@@ -804,17 +798,10 @@ public:
    *  Copy the particle counts per cell from the position ParticleDat to the
    *  npart cell array of the ParticleGroup.
    */
-  inline void set_npart_cell_from_dat() {
-    for (int cellx = 0; cellx < this->ncell; cellx++) {
-      this->h_npart_cell.ptr[cellx] = this->position_dat->h_npart_cell[cellx];
-    }
-    buffer_memcpy(this->d_npart_cell, this->h_npart_cell).wait_and_throw();
-    this->recompute_npart_cell_es();
-    this->invalidate_group_version();
-  }
+  void set_npart_cell_from_dat();
 
 protected:
-  inline void print_inner(std::ostream &os, SymStore print_spec);
+  void print_inner(std::ostream &os, SymStore print_spec);
 
 public:
   /**
@@ -824,7 +811,7 @@ public:
    *  @param os Output stream to print to.
    *  @param print_spec SymStore of data to print.
    */
-  inline void print(std::ostream &os, SymStore print_spec);
+  void print(std::ostream &os, SymStore print_spec);
 
   /**
    *  Print particle data for all particles for the specified ParticleDats.
@@ -863,7 +850,7 @@ public:
    *
    *  @param print_spec SymStore of data to print.
    */
-  inline void print(SymStore print_spec);
+  void print(SymStore print_spec);
 
   /**
    *  Print all particle data for a particle.
@@ -872,7 +859,7 @@ public:
    *  @param cell Cell of particle.
    *  @param layer Layer of particle.
    */
-  inline void print_particle(std::ostream &os, const int cell, const int layer);
+  void print_particle(std::ostream &os, const int cell, const int layer);
 
   /**
    *  Print all particle data for a particle.
@@ -880,7 +867,7 @@ public:
    *  @param cell Cell of particle.
    *  @param layer Layer of particle.
    */
-  inline void print_particle(const int cell, const int layer);
+  void print_particle(const int cell, const int layer);
 
   /**
    *  Remove a ParticleDat from the ParticleGroup
@@ -905,7 +892,7 @@ public:
    * layers = [0, 1]
    *
    * @param cells Vector of cell indices of particles to extract.
-   * @param cells Vector of layer indices of particles to extract.
+   * @param layers Vector of layer indices of particles to extract.
    * @returns ParticleSet of particle data.
    */
   ParticleSetSharedPtr get_particles(std::vector<INT> &cells,

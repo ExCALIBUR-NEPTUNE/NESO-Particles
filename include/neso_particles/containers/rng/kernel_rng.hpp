@@ -11,6 +11,13 @@
 #include <tuple>
 #include <type_traits>
 
+/**
+ * @defgroup particle_loop_kernel_rng KernelRNG
+ * @ingroup particle_loop
+ * @details Construct for making available RNG samples inside Particle Loop
+ * kernels.
+ */
+
 namespace NESO::Particles {
 
 template <typename T> struct KernelRNG;
@@ -21,6 +28,8 @@ namespace Access::KernelRNG {
  * This is the kernel type for KernelRNG which is used for all
  * implementations which present RNG values to the kernel via an allocated
  * device buffer.
+ *
+ * @ingroup particle_loop_kernel_rng
  */
 template <typename T> struct Read {
   /**
@@ -169,7 +178,7 @@ inline void create_kernel_arg(
 }
 } // namespace ParticlePairLoopImplementation
 
-namespace {
+namespace Private {
 
 template <typename T> struct get_rng_value_type;
 
@@ -178,7 +187,7 @@ struct get_rng_value_type<T<U>> {
   using type = U;
 };
 
-} // namespace
+} // namespace Private
 
 /**
  * Abstract base class for RNG implementations which create a block of random
@@ -203,7 +212,7 @@ template <typename T> struct KernelRNG {
   /**
    * This type is the, probably scalar, type that the RNG returns when sampled.
    */
-  using RNGValueType = typename get_rng_value_type<T>::type;
+  using RNGValueType = typename Private::get_rng_value_type<T>::type;
 
   /**
    * Create the loop arguments for the RNG implementation.

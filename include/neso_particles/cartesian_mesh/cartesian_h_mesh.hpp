@@ -12,6 +12,17 @@
 #include <unordered_map>
 #include <vector>
 
+/**
+ * @defgroup cartesian_h_mesh_mesh Mesh
+ * @ingroup cartesian_h_mesh
+ */
+
+/**
+ * @defgroup cartesian_h_mesh_helper_functions Helper Functions
+ * @ingroup cartesian_h_mesh
+ * @details Helper functions for CartesianHMesh.
+ */
+
 namespace NESO::Particles {
 
 /**
@@ -26,7 +37,7 @@ namespace NESO::Particles {
  * communicator.
  *
  * The sides of the mesh are labelled as follows in 2D:
- *
+ * ```
  *   - 2 -
  *  3     1
  *   - 0 -
@@ -34,7 +45,7 @@ namespace NESO::Particles {
  *  y
  *  |
  *   -> x
- *
+ * ```
  *  In 3D the bottom face is labelled 4 and the top face is labelled 5.
  *
  * The face cells are given a contiguous linear index which is determined by
@@ -50,7 +61,7 @@ namespace NESO::Particles {
  * is the second coordinate on the face, e.g. z on face 0.
  *
  * In 2D the vertices of each cell are labelled as
- *
+ * ```
  *  3 - 2
  *  |   |
  *  0 - 1
@@ -71,10 +82,10 @@ namespace NESO::Particles {
  *  ^
  *  |
  *   -> x
- *
+ * ```
  * When converting to VTK coordinates we extract vertices in the following
  * order:
- *
+ * ```
  * 2D:
  *
  * Face    Vertices
@@ -92,7 +103,9 @@ namespace NESO::Particles {
  *   3      0, 3, 7, 4
  *   4      0, 1, 2, 3
  *   5      4, 5, 6, 7
+ * ```
  *
+ * @ingroup cartesian_h_mesh_mesh
  */
 class CartesianHMesh : public HMesh {
 private:
@@ -153,7 +166,7 @@ public:
   const double inverse_cell_width_fine;
   /// Global number of coarse cells.
   const int ncells_coarse;
-  /// Number of coarse cells per fine cell.
+  /// Number of fine cells per coarse cell.
   const int ncells_fine;
   /// Is this mesh running in a mode where it exposes one NP cell per MPI rank.
   bool single_cell_mode;
@@ -266,8 +279,9 @@ public:
    * Get the mesh cell as a mesh tuple which has the passed face geometry index
    * as a face.
    *
-   * @param[in] face_tuple Tuple which desribes the cell on the face.
-   * @param[in, out] Mesh tuple that describes the cell which owns the face.
+   * @param[in] face_index_tuple Tuple which desribes the cell on the face.
+   * @param[in, out] mesh_tuple Mesh tuple that describes the cell which owns
+   * the face.
    */
   void get_mesh_tuple_owning_face_tuple(const INT *face_index_tuple,
                                         INT *mesh_tuple);
@@ -372,6 +386,14 @@ public:
 
     return cells;
   }
+
+  /**
+   * Get the bounds of global face indices over the entire mesh.
+   *
+   * @param[in, out] bound_lower Lowest global face index.
+   * @param[in, out] bound_upper Largest global face index plus one.
+   */
+  void get_global_face_index_bounds(INT &bound_lower, INT &bound_upper);
 };
 
 typedef std::shared_ptr<CartesianHMesh> CartesianHMeshSharedPtr;

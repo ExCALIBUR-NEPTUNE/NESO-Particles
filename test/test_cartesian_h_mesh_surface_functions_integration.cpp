@@ -9,9 +9,11 @@ void mass_conservation_wrapper(const int ndim) {
   const int npart_cell = 4;
   const REAL dt = 0.20;
   const int Nsteps = 100;
+  const REAL cell_width = 0.2;
+  const int subdivision_order = 1;
 
-  auto [A_t, sycl_target, cell_count_t] =
-      particle_loop_create_common(npart_cell, ndim, nx, ny, nz);
+  auto [A_t, sycl_target, cell_count_t] = particle_loop_create_common(
+      npart_cell, ndim, nx, ny, nz, cell_width, subdivision_order);
 
   auto A = A_t;
   A->add_particle_dat(Sym<REAL>("MASS"), 1);
@@ -85,13 +87,8 @@ void mass_conservation_wrapper(const int ndim) {
     cti->function_project(groups[0], Sym<REAL>("MASS"), 0, false, func_mass);
 
     groups.at(0)->add_ephemeral_dat(Sym<REAL>("EPH_MASS"), 1);
-    particle_loop(
-        groups.at(0),
-        [=](auto MASS, auto EPH_MASS) {
-          EPH_MASS.at_ephemeral(0) = MASS.at(0);
-        },
-        Access::read(Sym<REAL>("MASS")), Access::write(Sym<REAL>("EPH_MASS")))
-        ->execute();
+    copy_particle_dat_to_ephemeral_dat(groups.at(0), Sym<REAL>("MASS"),
+                                       Sym<REAL>("EPH_MASS"));
 
     cti->function_project_initialise(func_mass_contrib);
     cti->function_project_contribute(groups[0], Sym<REAL>("MASS"), 0, false,

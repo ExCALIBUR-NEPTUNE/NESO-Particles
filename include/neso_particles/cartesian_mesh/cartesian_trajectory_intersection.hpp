@@ -14,6 +14,13 @@
 #include <limits>
 #include <map>
 
+/**
+ * @defgroup cartesian_h_mesh_intersection Boundary Intersection
+ * @ingroup cartesian_h_mesh
+ * @details This section contains details regarding intersections between
+ * particle trajectories and the boundary of the Cartesian mesh.
+ */
+
 namespace NESO::Particles {
 
 namespace Private {
@@ -22,7 +29,10 @@ constexpr int CART_TRAJ_INT_MASK_VALUE = std::numeric_limits<int>::lowest();
 
 /**
  * This type implements trajectory intersection detection between particles and
- * a CartesianHMesh.
+ * a CartesianHMesh. Instances of this type are used to create and work with
+ * functions defined on the surfaces of the CartesianHMesh.
+ *
+ * @ingroup cartesian_h_mesh_intersection
  */
 class CartesianTrajectoryIntersection {
 protected:
@@ -30,10 +40,11 @@ protected:
 public:
 #endif
 
-  std::array<INT, 6> element_offsets;
-  std::array<INT, 6> element_strides0;
-  std::array<INT, 6> element_strides1;
+  std::shared_ptr<BufferDevice<INT>> d_boundary_group_map;
+  std::shared_ptr<BufferDevice<INT>> d_element_strides_offsets;
   REAL inverse_cell_width_fine;
+
+  std::shared_ptr<BufferDevice<REAL>> d_extents;
 
   std::map<int, std::shared_ptr<BoundaryMeshInterface>>
       map_groups_boundary_interface;
@@ -79,16 +90,12 @@ public:
   [[nodiscard]] inline std::map<int, ParticleSubGroupSharedPtr>
   post_integration_inner(std::shared_ptr<T> particles) {
 
+    const int k_ndim = this->mesh->get_ndim();
     auto particle_group = get_particle_group(particles);
 
-    const int k_ndim = this->mesh->get_ndim();
     NESOASSERT(k_ndim == 2 || k_ndim == 3,
                "This method is only implemented in 2D and 3D.");
-
-    std::array<REAL, 3> k_extents = {0.0, 0.0, 0.0};
-    for (int dimx = 0; dimx < k_ndim; dimx++) {
-      k_extents[dimx] = this->mesh->global_extents[dimx];
-    }
+    REAL const *const k_extents = this->d_extents->ptr;
 
     // Collect into a sub-group the particles which are leaving the domain.
     ParticleSubGroupSharedPtr departing_particles = nullptr;
@@ -197,10 +204,21 @@ public:
                   ax, ay, bx, by, p0x, p0y, p1x, yi1, xi1, k_tolerance);
             }
 
-            const REAL xi_write = exists0 ? xi0 : xi1;
-            const REAL yi_write = exists0 ? yi0 : yi1;
-            const INT edge_write = exists0 ? edges0 : edges1;
             const bool found = exists0 || exists1;
+            constexpr REAL max_distance = std::numeric_limits<REAL>::max();
+
+            const REAL dx0 = xi0 - PP.at(0);
+            const REAL dy0 = yi0 - PP.at(1);
+            const REAL diff0 = exists0 ? dx0 * dx0 + dy0 * dy0 : max_distance;
+
+            const REAL dx1 = xi1 - PP.at(0);
+            const REAL dy1 = yi1 - PP.at(1);
+            const REAL diff1 = exists1 ? dx1 * dx1 + dy1 * dy1 : max_distance;
+            const bool write0 = exists0 && (diff0 < diff1);
+
+            const REAL xi_write = write0 ? xi0 : xi1;
+            const REAL yi_write = write0 ? yi0 : yi1;
+            const INT edge_write = write0 ? edges0 : edges1;
 
             const INT loop_index = INDEX.get_loop_linear_index();
             k_buffer[npart_leaving * 0 + loop_index] = xi_write;
@@ -227,11 +245,11 @@ public:
              *       0
              */
 
-            REAL xi[3];
-            REAL yi[3];
-            REAL zi[3];
-            bool exists[3];
-            INT faces[3];
+            REAL xi[3] = {0.0, 0.0, 0.0};
+            REAL yi[3] = {0.0, 0.0, 0.0};
+            REAL zi[3] = {0.0, 0.0, 0.0};
+            bool exists[3] = {0, 0, 0};
+            INT faces[3] = {0, 0, 0};
 
             {
               // xy plane is xy
@@ -310,14 +328,23 @@ public:
             REAL yi_write = 0.0;
             REAL zi_write = 0.0;
             INT face_write = -1;
+
+            REAL current_distance = std::numeric_limits<REAL>::max();
             for (int facex = 0; facex < 3; facex++) {
-              const bool exists_inner = exists[facex];
+              const REAL d0 = PP.at(0) - xi[facex];
+              const REAL d1 = PP.at(1) - yi[facex];
+              const REAL d2 = PP.at(2) - zi[facex];
+              const REAL r2 = d0 * d0 + d1 * d1 + d2 * d2;
+              const bool exists_inner =
+                  exists[facex] && (r2 <= current_distance);
+
               xi_write = exists_inner ? xi[facex] : xi_write;
               yi_write = exists_inner ? yi[facex] : yi_write;
               zi_write = exists_inner ? zi[facex] : zi_write;
 
               face_write = exists_inner ? faces[facex] : face_write;
               found = found || exists_inner;
+              current_distance = exists_inner ? r2 : current_distance;
             }
 
             const INT loop_index = INDEX.get_loop_linear_index();
@@ -391,19 +418,7 @@ public:
     ep.check_and_throw(
         "Failed to find boundary information for departing particle.");
 
-    std::array<INT, 6> k_boundary_group_map = {
-        Private::CART_TRAJ_INT_MASK_VALUE, Private::CART_TRAJ_INT_MASK_VALUE,
-        Private::CART_TRAJ_INT_MASK_VALUE, Private::CART_TRAJ_INT_MASK_VALUE,
-        Private::CART_TRAJ_INT_MASK_VALUE, Private::CART_TRAJ_INT_MASK_VALUE};
-    const INT max_edge = (k_ndim == 2) ? 4 : 6;
-    for (const auto &bx : this->boundary_groups) {
-      const int group = bx.first;
-      for (const int ex : bx.second) {
-        NESOASSERT((-1 < ex) && (ex < max_edge),
-                   "Bad entry in boundary group map.");
-        k_boundary_group_map[ex] = group;
-      }
-    }
+    INT const *const k_boundary_group_map = this->d_boundary_group_map->ptr;
 
     // Can be described in terms of EphemeralDats if EphemeralDats can be used
     // to make ParticleSubGroups or a Partition?
@@ -421,10 +436,10 @@ public:
       add_boundary_interaction_ephemeral_dats(return_map[k_group], k_ndim);
     }
 
-    auto k_element_strides0 = this->element_strides0;
-    auto k_element_strides1 = this->element_strides1;
-    auto k_element_offsets = this->element_offsets;
-    auto k_inverse_cell_width_fine = this->inverse_cell_width_fine;
+    INT const *const k_element_strides0 = this->d_element_strides_offsets->ptr;
+    INT const *const k_element_strides1 = k_element_strides0 + 6;
+    INT const *const k_element_offsets = k_element_strides1 + 6;
+    const REAL k_inverse_cell_width_fine = this->inverse_cell_width_fine;
 
     for (const auto &group : return_map) {
       particle_loop(
@@ -523,10 +538,8 @@ public:
   }
 
 public:
-  /// Disable (implicit) copies.
   CartesianTrajectoryIntersection(const CartesianTrajectoryIntersection &st) =
       delete;
-  /// Disable (implicit) copies.
   CartesianTrajectoryIntersection &
   operator=(CartesianTrajectoryIntersection const &a) = delete;
   ~CartesianTrajectoryIntersection();

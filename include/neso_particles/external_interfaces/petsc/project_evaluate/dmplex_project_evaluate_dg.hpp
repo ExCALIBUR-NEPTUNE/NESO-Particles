@@ -7,12 +7,16 @@ namespace NESO::Particles::PetscInterface {
 
 /**
  * Implementation to deposit particle data into and evalute from DG0 function
- * spaces. This implementation has an internal state (cdc_project) which is a
- * CellDatConst that holds the DOFs. This cell dat is resized whenever set_dofs
- * is called with a greater number of components or when project is called with
- * a greater number of components. Calling project or set_dofs will overwrite
- * the existing DOFs. Calling get_dofs or evaluate will use or retrieve the
- * existing DOFs.
+ * spaces. This implementation can have an internal state (cdc_project) which is
+ * a CellDatConst that holds the DOFs. This cell dat is resized whenever
+ * set_dofs is called with a greater number of components or when project is
+ * called with a greater number of components. Calling project or set_dofs will
+ * overwrite the existing DOFs. Calling get_dofs or evaluate will use or
+ * retrieve the existing DOFs.
+ *
+ * Alternatively this implementation can consider a DOF per local mesh cell.
+ *
+ * @ingroup external_interfaces_petsc_dmplex_proj_eval
  */
 class DMPlexProjectEvaluateDG : public DMPlexProjectEvaluateBase {
 protected:
@@ -20,6 +24,7 @@ protected:
   std::shared_ptr<CellDatConst<REAL>> cdc_volumes;
   DMPlexInterfaceSharedPtr mesh;
   SYCLTargetSharedPtr sycl_target;
+  int ncomp_active{0};
 
   void check_setup();
   void check_ncomp(const int ncomp);
@@ -31,6 +36,7 @@ protected:
     auto dat = particle_group->get_dat(sym);
     const int ncomp = dat->ncomp;
     this->check_ncomp(ncomp);
+    this->ncomp_active = ncomp;
 
     // DG0 projection onto the CellDatConst
     this->cdc_project->fill(0.0);
@@ -111,9 +117,11 @@ public:
    * Get a representation of the internal state which can be passed to the
    * VTKHDF writer.
    *
+   * @param name Name to assign to field in output data. Default "value".
    * @returns Data for VTKHDF unstructured grid writer.
    */
-  virtual std::vector<VTK::UnstructuredCell> get_vtk_data() override;
+  virtual std::vector<VTK::UnstructuredCell>
+  get_vtk_data(const std::string name = "value") override;
 
   /**
    * Create a DG0 project/evaluate instance from a QuadraturePointMapper.
@@ -195,11 +203,11 @@ public:
    * set_dofs call. DOF ordering is the per cell components running fastest then
    * cells.
    *
-   * @param ncomp[in] Number of components/functions to retrieve DOFs for. e.g.
+   * @param[in] ncomp Number of components/functions to retrieve DOFs for. e.g.
    * if project has been called for a particle property with two components then
    * there are two DOFs per cell in the internal representation.
-   * @param[in, out] DOFs in std::vector<REAL> form. This array may be resized
-   * and zeroed by the implementation.
+   * @param[in, out] dofs DOFs in std::vector<REAL> form. This array may be
+   * resized and zeroed by the implementation.
    */
   void get_dofs(const int ncomp, std::vector<REAL> &dofs);
 
@@ -208,10 +216,10 @@ public:
    * call. DOF ordering is the per cell components running fastest then
    * cells.
    *
-   * @param ncomp[in] Number of components/functions to retrieve DOFs for. e.g.
+   * @param[in] ncomp Number of components/functions to retrieve DOFs for. e.g.
    * if project has been called for a particle property with two components then
    * there are two DOFs per cell in the internal representation.
-   * @param[in] DOFs in std::vector<REAL> form.
+   * @param[in] dofs DOFs in std::vector<REAL> form.
    */
   void set_dofs(const int ncomp, const std::vector<REAL> &dofs);
 };

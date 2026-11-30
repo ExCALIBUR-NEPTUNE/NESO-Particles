@@ -4,10 +4,18 @@
 #include "../loop/particle_loop_base.hpp"
 #include <optional>
 
+/**
+ * @defgroup particle_pair_loop_base_type Base Type
+ * @ingroup particle_pair_loop
+ * @details Base type from which all Particle Pair Loops inherit.
+ */
+
 namespace NESO::Particles {
 
 /**
  * Base type which all particle pair loops inherit from.
+ *
+ * @ingroup particle_pair_loop_base_type
  */
 class ParticlePairLoopBase {
 protected:
@@ -229,6 +237,8 @@ struct ParticlePairLoopIteration {
   sycl::nd_item<3> *work_item{nullptr};
   /// The linear index of the pair of particles.
   INT pair_index{0};
+  /// The linear index of the pair of particles within the loop.
+  INT loop_pair_index{0};
 };
 
 } // namespace ParticlePairLoopImplementation

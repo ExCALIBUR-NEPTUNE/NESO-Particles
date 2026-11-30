@@ -3,10 +3,19 @@
 
 #include "cellwise_pair_list.hpp"
 
+/**
+ * @defgroup particle_pair_loop_simple_pair_list Simple Pair List
+ * @ingroup particle_pair_loop
+ * @details This simple pair list is a pair list construct where pairs are
+ * specified on the host.
+ */
+
 namespace NESO::Particles {
 
 /**
  * Type to hold a list of pairs of particles that should collide in each cell.
+ *
+ * @ingroup particle_pair_loop_simple_pair_list
  */
 class CellwisePairListSimple : public CellwisePairList {
 protected:
@@ -31,15 +40,15 @@ protected:
   // The max wave count of any cell
   int max_wave_count{-1};
   // The number of pairs.
-  INT pair_count{-1};
+  INT pair_count{0};
 
   int mode{0};
 
+  PairMaskSharedPtr pair_mask;
+
 public:
-  /// Compute device holding pairs.
-  SYCLTargetSharedPtr sycl_target;
   /// Number of cells to hold pairs for.
-  int cell_count{0};
+  int num_mesh_cells{0};
 
   /// Disable (implicit) copies.
   CellwisePairListSimple(const CellwisePairListSimple &st) = delete;
@@ -49,9 +58,10 @@ public:
 
   /**
    * @param sycl_target Compute device for pairs.
-   * @param cell_count Number of cells to hold pairs for.
+   * @param num_mesh_cells Number of cells to hold pairs for.
    */
-  CellwisePairListSimple(SYCLTargetSharedPtr sycl_target, const int cell_count);
+  CellwisePairListSimple(SYCLTargetSharedPtr sycl_target,
+                         const int num_mesh_cells);
 
   /**
    * Host callable utility method to push pairs (i,j) onto the cell list for
@@ -90,6 +100,17 @@ public:
    * @returns Container of pairs for each cell.
    */
   virtual CellwisePairListHostMap get_host_pair_list() override;
+
+  /**
+   * @returns The number of pairs in the pair list.
+   */
+  virtual INT get_num_pairs() override;
+
+  /**
+   * @returns The MaskArray which can be used to mask off pairs. By default all
+   * pairs will be enabled.
+   */
+  virtual PairMaskSharedPtr get_pair_mask() override;
 };
 
 using CellwisePairListSimpleSharedPtr = std::shared_ptr<CellwisePairListSimple>;

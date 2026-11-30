@@ -27,6 +27,9 @@ protected:
   }
 
 public:
+  /// The number of dimensions
+  static constexpr std::size_t ndim = N;
+
   /// The size of each dimension.
   int shape[N];
 
@@ -54,9 +57,24 @@ public:
     }
     return s;
   }
+
+  template <std::size_t M> bool operator==(const NDIndex<M> &nd_index) const {
+    if constexpr (N != M) {
+      return false;
+    }
+    bool is_same = true;
+    for (std::size_t ix = 0; ix < N; ix++) {
+      is_same = is_same && (this->shape[ix] == nd_index.shape[ix]);
+    }
+    return is_same;
+  }
+
+  template <std::size_t M> bool operator!=(const NDIndex<M> &nd_index) const {
+    return !((*this) == nd_index);
+  }
 };
 
-namespace {
+namespace Private {
 template <std::size_t INDEX, std::size_t N, typename T>
 inline void nd_index_inner(NDIndex<N> &index, T t) {
   index.shape[INDEX] = static_cast<int>(t);
@@ -67,7 +85,7 @@ inline void nd_index_inner(NDIndex<N> &index, T t, S... s) {
   index.shape[INDEX] = static_cast<int>(t);
   nd_index_inner<INDEX + 1>(index, s...);
 }
-} // namespace
+} // namespace Private
 
 /**
  * Make an NDIndex from parameter list of generic integral types.
@@ -77,7 +95,7 @@ inline void nd_index_inner(NDIndex<N> &index, T t, S... s) {
  */
 template <std::size_t N, typename... S> inline NDIndex<N> nd_index(S... shape) {
   NDIndex<N> index;
-  nd_index_inner<0>(index, shape...);
+  Private::nd_index_inner<0>(index, shape...);
   return index;
 }
 

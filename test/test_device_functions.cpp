@@ -552,3 +552,222 @@ TEST(DeviceFunctions, div_round_up) {
   ASSERT_EQ(div_round_up(4, 2), 2);
   ASSERT_EQ(div_round_up(5, 2), 3);
 }
+
+TEST(DeviceFunctions, line_triangle_intersection_moller_trumbore) {
+
+  sycl::marray<REAL, 3> line_origin{1.25, 1.25, -1.0};
+  sycl::marray<REAL, 3> line_direction{0.0, 0.0, 1.0};
+  sycl::marray<REAL, 3> v0{1.0, 1.0, 0.0};
+  sycl::marray<REAL, 3> v1{2.0, 1.0, 0.0};
+  sycl::marray<REAL, 3> v2{2.0, 2.0, 0.0};
+  sycl::marray<REAL, 3> intersection_point{0.0, 0.0, 0.0};
+  sycl::marray<REAL, 3> bary_coords{0.0, 0.0, 0.0};
+
+  REAL t = 0.0;
+
+  bool contained = line_triangle_intersection_moller_trumbore(
+      line_origin, line_direction, v0, v1, v2, bary_coords, t);
+
+  evaluate_barycentric_coordinates(bary_coords, v0, v1, v2, intersection_point);
+
+  ASSERT_TRUE(contained);
+  ASSERT_NEAR(intersection_point[0], 1.25, 1.0e-14);
+  ASSERT_NEAR(intersection_point[1], 1.25, 1.0e-14);
+  ASSERT_NEAR(intersection_point[2], 0.0, 1.0e-14);
+
+  auto sycl_target = std::make_shared<SYCLTarget>(0, MPI_COMM_WORLD);
+
+  std::vector<sycl::marray<REAL, 3>> h_test = {intersection_point};
+  BufferDevice<sycl::marray<REAL, 3>> d_test(sycl_target, h_test);
+  auto *k_test = d_test.ptr;
+
+  BufferDevice<int> d_flag(sycl_target, std::vector<int>({0}));
+  auto *k_flag = d_flag.ptr;
+
+  sycl_target->queue
+      .single_task([=]() {
+        sycl::marray<REAL, 3> bary_coords{0.0, 0.0, 0.0};
+        REAL t = 0.0;
+        k_flag[0] = line_triangle_intersection_moller_trumbore(
+            line_origin, line_direction, v0, v1, v2, bary_coords, t);
+        evaluate_barycentric_coordinates(bary_coords, v0, v1, v2, *k_test);
+      })
+      .wait_and_throw();
+
+  auto h_flag = d_flag.get();
+  d_test.get(h_test);
+
+  ASSERT_TRUE(h_flag[0]);
+  ASSERT_NEAR(h_test[0][0], 1.25, 1.0e-14);
+  ASSERT_NEAR(h_test[0][1], 1.25, 1.0e-14);
+  ASSERT_NEAR(h_test[0][2], 0.0, 1.0e-14);
+
+  sycl_target->free();
+
+  std::mt19937 rng(5234234);
+  const int num_samples = 100000;
+  std::uniform_real_distribution<REAL> dist_bary(-0.2, 1.2);
+  std::uniform_real_distribution<REAL> dist_direction(-1.0, 1.0);
+
+  auto lambda_test_triangle = [&](const auto v0, const auto v1, const auto v2) {
+    const sycl::marray<REAL, 3> E1 = v1 - v0;
+    const sycl::marray<REAL, 3> E2 = v2 - v0;
+    const sycl::marray<REAL, 3> normal = sycl::cross(E1, E2);
+    sycl::marray<REAL, 3> to_test_intersection_point =
+        sycl::marray<REAL, 3>(0.0, 0.0, 0.0);
+
+    for (int testx = 0; testx < num_samples; testx++) {
+
+      const REAL l1 = dist_bary(rng);
+      const REAL l2 = dist_bary(rng);
+      const REAL l0 = 1.0 - l1 - l2;
+
+      const bool in_triangle = (l0 >= 0.0) && (l1 >= 0.0) && (l2 >= 0.0);
+
+      sycl::marray<REAL, 3> correct_intersection_point =
+          l0 * v0 + l1 * v1 + l2 * v2;
+
+      sycl::marray<REAL, 3> direction_out{
+          dist_direction(rng), dist_direction(rng), dist_direction(rng)};
+
+      const bool in_plane = std::fabs(sycl::dot(normal, direction_out)) <= 0.0;
+
+      const bool correct_contained = (!in_plane) && in_triangle;
+
+      sycl::marray<REAL, 3> line_direction = -1 * direction_out;
+      sycl::marray<REAL, 3> line_origin =
+          correct_intersection_point + direction_out;
+
+      const bool to_test_contained = line_triangle_intersection_moller_trumbore(
+          line_origin, line_direction, v0, v1, v2, bary_coords, t, 1.0e-15,
+          1.0e-15);
+
+      evaluate_barycentric_coordinates(bary_coords, v0, v1, v2,
+                                       to_test_intersection_point);
+
+      const auto diff = correct_intersection_point - to_test_intersection_point;
+      const REAL err = std::sqrt(sycl::dot(diff, diff));
+
+      ASSERT_NEAR(err, 0.0, 1.0e-14);
+
+      // If the test point is contained then the test with 1E-15 padding should
+      // also be contained.
+      if (correct_contained) {
+        ASSERT_TRUE(to_test_contained);
+      } else {
+
+        const REAL ll0 = bary_coords[0];
+        const REAL ll1 = bary_coords[1];
+        const REAL ll2 = bary_coords[2];
+
+        const REAL tol = 1.0e-14;
+
+        const bool test_sum = ll0 + ll1 + ll2 <= 1.0 + tol;
+        const bool test_ll0 = ll0 >= -tol;
+        const bool test_ll1 = ll1 >= -tol;
+        const bool test_ll2 = ll2 >= -tol;
+
+        const bool near_enough = test_ll0 && test_ll1 && test_ll2 && test_sum;
+
+        ASSERT_TRUE((!to_test_contained) || near_enough);
+      }
+    }
+  };
+
+  lambda_test_triangle(v0, v1, v2);
+}
+
+TEST(DeviceFunctions, reduce_over_group_block_wise) {
+  auto sycl_target = std::make_shared<SYCLTarget>(0, MPI_COMM_WORLD);
+
+  const std::size_t local_size =
+      sycl_target->parameters->template get<SizeTParameter>("LOOP_LOCAL_SIZE")
+          ->value;
+
+  for (std::size_t block_size = 1; block_size <= local_size; block_size *= 2) {
+    const std::size_t d1 = block_size;
+    const std::size_t d0 = local_size / d1;
+    ASSERT_EQ(d1 * d0, local_size);
+
+    const std::size_t n0 = 23;
+    const std::size_t n1 = 31;
+    const std::size_t e0 = d0 * n0;
+    const std::size_t e1 = d1 * n1;
+
+    std::vector<int> h_source(e0 * e1);
+    std::iota(h_source.begin(), h_source.end(), 0);
+
+    BufferDevice<int> d_source(sycl_target, h_source);
+    int *k_source = d_source.ptr;
+    BufferDevice<int> d_dest(sycl_target, h_source);
+    int *k_dest = d_dest.ptr;
+
+    sycl_target->queue
+        .submit([=](auto &cgh) {
+          sycl::local_accessor<int, 1> local_memory(sycl::range<1>(local_size),
+                                                    cgh);
+
+          cgh.parallel_for(
+              sycl::nd_range<2>(sycl::range<2>(e0, e1), sycl::range<2>(d0, d1)),
+              [=](sycl::nd_item<2> idx) {
+                const std::size_t gid = idx.get_global_linear_id();
+                const std::size_t lid = idx.get_local_linear_id();
+                local_memory[lid] = k_source[gid];
+
+                const bool contributed = Kernel::reduce_over_group_block_wise(
+                    &local_memory[0], idx, sycl::plus<int>{});
+
+                k_dest[gid] = contributed ? local_memory[lid] : -1;
+              });
+        })
+        .wait_and_throw();
+
+    auto h_dest = d_dest.get();
+    auto h_correct = d_dest.get();
+
+    std::fill(h_correct.begin(), h_correct.end(), -2);
+
+    for (std::size_t r0 = 0; r0 < e0; r0++) {
+      for (std::size_t b1 = 0; b1 < n1; b1++) {
+
+        const std::size_t start = r0 * e1 + b1 * d1;
+        const std::size_t end = start + d1;
+
+        int acc = 0;
+        for (std::size_t ix = start; ix < end; ix++) {
+          acc += h_source.at(ix);
+          h_correct.at(ix) = -1;
+        }
+        h_correct.at(start) = acc;
+      }
+    }
+
+    ASSERT_EQ(h_correct, h_dest);
+  }
+
+  sycl_target->free();
+}
+
+TEST(DeviceFunctions, unary_binary_ops) {
+
+  ASSERT_EQ(3, Kernel::plus<int>{}(1, 2));
+  ASSERT_EQ(1, Kernel::minimum<int>{}(1, 2));
+  ASSERT_EQ(2, Kernel::maximum<int>{}(1, 2));
+  ASSERT_EQ(15, Kernel::multiplies<int>{}(3, 5));
+  ASSERT_EQ(15.0, Kernel::ceil(14.5));
+  ASSERT_EQ(14.0, Kernel::floor(14.5));
+  ASSERT_EQ(-14.0, Kernel::copysign(14.0, -1.0));
+
+  ASSERT_EQ(0, Kernel::get_identity(Kernel::plus<int>{}));
+  ASSERT_EQ(0.0, Kernel::get_identity(Kernel::plus<REAL>{}));
+  ASSERT_EQ(1, Kernel::get_identity(Kernel::multiplies<int>{}));
+  ASSERT_EQ(1.0, Kernel::get_identity(Kernel::multiplies<REAL>{}));
+  ASSERT_EQ(std::numeric_limits<int>::max(),
+            Kernel::get_identity(Kernel::minimum<int>{}));
+  ASSERT_EQ(std::numeric_limits<REAL>::max(),
+            Kernel::get_identity(Kernel::minimum<REAL>{}));
+  ASSERT_EQ(std::numeric_limits<int>::lowest(),
+            Kernel::get_identity(Kernel::maximum<int>{}));
+  ASSERT_EQ(std::numeric_limits<REAL>::lowest(),
+            Kernel::get_identity(Kernel::maximum<REAL>{}));
+}

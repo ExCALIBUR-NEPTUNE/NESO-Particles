@@ -21,12 +21,16 @@ endif()
 
 set(TEST_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(TEST_SRCS
+    ${TEST_DIR}/test_benchmarks.cpp
     ${TEST_DIR}/test_algorithms_a.cpp
     ${TEST_DIR}/test_algorithms_b.cpp
     ${TEST_DIR}/test_algorithms_c.cpp
     ${TEST_DIR}/test_algorithms_dsmc.cpp
     ${TEST_DIR}/test_algorithms_dsmc_no_replacement.cpp
+    ${TEST_DIR}/test_algorithms_dsmc_no_replacement_masked.cpp
     ${TEST_DIR}/test_algorithms_unseen_value_extractor.cpp
+    ${TEST_DIR}/test_algorithms_nd_local_array_looping.cpp
+    ${TEST_DIR}/test_algorithms_subdivision_cells.cpp
     ${TEST_DIR}/test_boundary_mesh_interface_a.cpp
     ${TEST_DIR}/test_boundary_pbc.cpp
     ${TEST_DIR}/test_boundary_truncation.cpp
@@ -34,11 +38,13 @@ set(TEST_SRCS
     ${TEST_DIR}/test_buffers.cpp
     ${TEST_DIR}/test_cell_dat.cpp
     ${TEST_DIR}/test_cartesian_h_mesh.cpp
+    ${TEST_DIR}/test_cartesian_h_mesh_collision_cells.cpp
     ${TEST_DIR}/test_cartesian_h_mesh_surface_functions.cpp
     ${TEST_DIR}/test_cartesian_h_mesh_surface_functions_integration.cpp
     ${TEST_DIR}/test_communication.cpp
     ${TEST_DIR}/test_copy_selector.cpp
     ${TEST_DIR}/test_device_functions.cpp
+    ${TEST_DIR}/test_dmplex_helper_functions.cpp
     ${TEST_DIR}/test_ephemeral_dats.cpp
     ${TEST_DIR}/test_error_propagate.cpp
     ${TEST_DIR}/test_examples.cpp
@@ -46,17 +52,22 @@ set(TEST_SRCS
     ${TEST_DIR}/test_external_common.cpp
     ${TEST_DIR}/test_global_array.cpp
     ${TEST_DIR}/test_int_key_value_map.cpp
+    ${TEST_DIR}/test_index_map.cpp
     ${TEST_DIR}/test_local_array.cpp
     ${TEST_DIR}/test_local_decomp_mesh.cpp
     ${TEST_DIR}/test_mesh_hierarchy.cpp
     ${TEST_DIR}/test_parallel_initialisation.cpp
+    ${TEST_DIR}/test_petsc_dsmc.cpp
     ${TEST_DIR}/test_petsc_interface.cpp
+    ${TEST_DIR}/test_petsc_interface_3d.cpp
     ${TEST_DIR}/test_petsc_interface_from_plex.cpp
     ${TEST_DIR}/test_petsc_boundary_interface_a.cpp
     ${TEST_DIR}/test_petsc_boundary_interface_b.cpp
     ${TEST_DIR}/test_petsc_boundary_interface_c.cpp
     ${TEST_DIR}/test_petsc_boundary_interface_d.cpp
+    ${TEST_DIR}/test_petsc_boundary_interface_surface_functions.cpp
     ${TEST_DIR}/test_petsc_project_evaluate.cpp
+    ${TEST_DIR}/test_petsc_project_evaluate_3d.cpp
     ${TEST_DIR}/test_petsc_utility.cpp
     ${TEST_DIR}/test_particle_dat.cpp
     ${TEST_DIR}/test_packing_unpacking.cpp
@@ -80,9 +91,13 @@ set(TEST_SRCS
     ${TEST_DIR}/test_particle_loop_tuple_rng.cpp
     ${TEST_DIR}/test_particle_loop_rng_device_block.cpp
     ${TEST_DIR}/test_particle_loop_sym_vector.cpp
+    ${TEST_DIR}/test_particle_mask.cpp
     ${TEST_DIR}/test_particle_pair_loop_a.cpp
     ${TEST_DIR}/test_particle_pair_loop_b.cpp
     ${TEST_DIR}/test_particle_pair_loop_c.cpp
+    ${TEST_DIR}/test_particle_pair_loop_cell_dat_const.cpp
+    ${TEST_DIR}/test_particle_pair_loop_products.cpp
+    ${TEST_DIR}/test_particle_pair_loop_rng.cpp
     ${TEST_DIR}/test_particle_remover.cpp
     ${TEST_DIR}/test_particle_set.cpp
     ${TEST_DIR}/test_particle_set_device.cpp
@@ -99,7 +114,11 @@ set(TEST_SRCS
     ${TEST_DIR}/test_particle_sub_group_partition_b.cpp
     ${TEST_DIR}/test_particle_sub_group_partition_c.cpp
     ${TEST_DIR}/test_product_matrix.cpp
+    ${TEST_DIR}/test_profiling.cpp
+    ${TEST_DIR}/test_mask_array.cpp
+    ${TEST_DIR}/test_nd_array.cpp
     ${TEST_DIR}/test_resource_stack.cpp
+    ${TEST_DIR}/test_reduction_cellwise_bins.cpp
     ${TEST_DIR}/test_serial_container.cpp
     ${TEST_DIR}/test_selector_exclusive_scan.cpp
     ${TEST_DIR}/test_selector_a.cpp
@@ -107,7 +126,8 @@ set(TEST_SRCS
     ${TEST_DIR}/test_standard_boundary_b.cpp
     ${TEST_DIR}/test_sycl_target.cpp
     ${TEST_DIR}/test_tuple.cpp
-    ${TEST_DIR}/test_utility.cpp)
+    ${TEST_DIR}/test_utility.cpp
+    ${TEST_DIR}/test_vtk.cpp)
 
 # Check that the files added above are not missing any files in the test
 # directory.
@@ -148,7 +168,7 @@ foreach(TEST ${TEST_SRCS})
 
   set_target_properties(
     ${TEST_NAME}
-    PROPERTIES CXX_STANDARD 17
+    PROPERTIES CXX_STANDARD ${CMAKE_CXX_STANDARD}
                CXX_STANDARD_REQUIRED ON
                CXX_EXTENSIONS OFF)
 
@@ -171,7 +191,7 @@ target_compile_options(${EXECUTABLE} PRIVATE "-Wpedantic;-Wall;-Wextra")
 
 set_target_properties(
   ${EXECUTABLE}
-  PROPERTIES CXX_STANDARD 17
+  PROPERTIES CXX_STANDARD ${CMAKE_CXX_STANDARD}
              CXX_STANDARD_REQUIRED ON
              CXX_EXTENSIONS OFF)
 

@@ -1,12 +1,16 @@
 #ifndef _NESO_PARTICLES_CONTAINERS_RNG_NULL_KERNEL_RNG_H_
 #define _NESO_PARTICLES_CONTAINERS_RNG_NULL_KERNEL_RNG_H_
 
+#include "../../pair_loop/particle_pair_loop_index.hpp"
 #include "kernel_rng.hpp"
 
 namespace NESO::Particles {
 
 /**
- * Null Kernel RNG that performs no operations.
+ * Null Kernel RNG that performs no operations. This is the kernel type for
+ * Access::read(std::shared_ptr<NullKernelRNG>).
+ *
+ * @ingroup particle_loop_kernel_rng
  */
 template <typename T> struct NullKernelRNGDevice {
 
@@ -22,13 +26,25 @@ template <typename T> struct NullKernelRNGDevice {
 
   /**
    * @param[in] particle_index Unused, exists to match API.
-   * @param[out] Unused, exists to match API.
+   * @param[out] component Unused, exists to match API.
    * @param[in, out] valid_sample Will be set to false.
    * @returns 0.
    */
   inline const T
   at([[maybe_unused]] const Access::LoopIndex::Read &particle_index,
      [[maybe_unused]] const int &component, bool *valid_sample) const {
+    *valid_sample = false;
+    return static_cast<T>(0);
+  }
+
+  /**
+   * @param[in] pair_index Unused, exists to match API.
+   * @param[in] component Unused, exists to match API.
+   * @param[in, out] valid_sample Will be set to false.
+   * @returns 0.
+   */
+  inline auto at([[maybe_unused]] const Access::PairLoopIndex::Read &pair_index,
+                 [[maybe_unused]] const int component, bool *valid_sample) {
     *valid_sample = false;
     return static_cast<T>(0);
   }
@@ -39,6 +55,8 @@ template <typename T> struct NullKernelRNGDevice {
  * samples. This type exists as an RNG implementation for downstream interfaces
  * which must provide a KernelRNG but the specific specialisation of the
  * downstream interface has no RNG requirements.
+ *
+ * @ingroup particle_loop_kernel_rng
  */
 template <typename T>
 class NullKernelRNG : public KernelRNG<NullKernelRNGDevice<T>> {
@@ -84,6 +102,8 @@ public:
 
 /**
  * Helper function to create a NullKernelRNG.
+ *
+ * @ingroup particle_loop_kernel_rng
  * @returns NullKernelRNG that can be passed as a ParticleLoop argument.
  */
 template <typename T>

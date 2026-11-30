@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 
 project(
   NESO-Particles
-  VERSION 0.10.0
+  VERSION 0.11.0
   LANGUAGES CXX C)
 
 include(GNUInstallDirs)
@@ -47,23 +47,36 @@ set(SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src)
 set(SRC_FILES
     ${SRC_DIR}/algorithms/cellwise_methods.cpp
     ${SRC_DIR}/algorithms/common.cpp
+    ${SRC_DIR}/algorithms/integration.cpp
     ${SRC_DIR}/algorithms/dsmc/pair_sampler_ntc.cpp
     ${SRC_DIR}/algorithms/dsmc/pair_sampler_no_replacement.cpp
     ${SRC_DIR}/algorithms/dsmc/collision_cell_partition.cpp
+    ${SRC_DIR}/algorithms/dsmc/collision_cell_rate_reduction.cpp
     ${SRC_DIR}/algorithms/particle_data_movement.cpp
+    ${SRC_DIR}/algorithms/subdivide_cells_voronoi.cpp
+    ${SRC_DIR}/algorithms/subdivide_cartesian_cells.cpp
     ${SRC_DIR}/algorithms/reduce_dat_cellwise.cpp
     ${SRC_DIR}/algorithms/unseen_value_extractor.cpp
     ${SRC_DIR}/external_interfaces/petsc/boundary_interaction/boundary_interaction_2d.cpp
+    ${SRC_DIR}/external_interfaces/petsc/boundary_interaction/boundary_interaction_3d.cpp
     ${SRC_DIR}/external_interfaces/petsc/boundary_interaction/boundary_interaction_common.cpp
+    ${SRC_DIR}/external_interfaces/petsc/boundary_interaction/boundary_interaction.cpp
     ${SRC_DIR}/external_interfaces/petsc/dmplex_cell_serialise.cpp
     ${SRC_DIR}/external_interfaces/petsc/dmplex_interface.cpp
     ${SRC_DIR}/external_interfaces/petsc/dmplex_helper.cpp
     ${SRC_DIR}/external_interfaces/petsc/dmplex_mesh_coupler_dg0.cpp
+    ${SRC_DIR}/external_interfaces/petsc/dmplex_mesh_coupler_dg0_numbering_map.cpp
     ${SRC_DIR}/external_interfaces/petsc/dmplex_utility.cpp
     ${SRC_DIR}/external_interfaces/petsc/particle_cell_mapping/dmplex_2d_mapper.cpp
+    ${SRC_DIR}/external_interfaces/petsc/particle_cell_mapping/dmplex_3d_mapper.cpp
     ${SRC_DIR}/external_interfaces/petsc/particle_cell_mapping/dmplex_host_mapper.cpp
+    ${SRC_DIR}/external_interfaces/petsc/petsc_common.cpp
+    ${SRC_DIR}/external_interfaces/petsc/project_evaluate/dmplex_function.cpp
+    ${SRC_DIR}/external_interfaces/petsc/project_evaluate/dmplex_function_mass_matrix.cpp
     ${SRC_DIR}/external_interfaces/petsc/project_evaluate/dmplex_project_evaluate_barycentric.cpp
     ${SRC_DIR}/external_interfaces/petsc/project_evaluate/dmplex_project_evaluate_dg.cpp
+    ${SRC_DIR}/external_interfaces/petsc/voronoi_cell_volume.cpp
+    ${SRC_DIR}/external_interfaces/common/bounding_box.cpp
     ${SRC_DIR}/external_interfaces/common/dof_mapper_dg.cpp
     ${SRC_DIR}/external_interfaces/common/local_claim.cpp
     ${SRC_DIR}/external_interfaces/common/overlay_cartesian_mesh.cpp
@@ -77,6 +90,7 @@ set(SRC_FILES
     ${SRC_DIR}/cartesian_mesh.cpp
     ${SRC_DIR}/cartesian_mesh/cartesian_cell_bin.cpp
     ${SRC_DIR}/cartesian_mesh/cartesian_h_mesh.cpp
+    ${SRC_DIR}/cartesian_mesh/subdivide_cells_cartesian_h_mesh.cpp
     ${SRC_DIR}/cartesian_mesh/cartesian_h_mesh_function.cpp
     ${SRC_DIR}/cartesian_mesh/cartesian_periodic.cpp
     ${SRC_DIR}/cartesian_mesh/cartesian_trajectory_intersection.cpp
@@ -85,10 +99,15 @@ set(SRC_FILES
     ${SRC_DIR}/compute_target.cpp
     ${SRC_DIR}/containers/cell_dat.cpp
     ${SRC_DIR}/containers/cell_dat_const.cpp
+    ${SRC_DIR}/containers/cell_data.cpp
     ${SRC_DIR}/containers/descendant_products.cpp
     ${SRC_DIR}/containers/ephemeral_dats.cpp
     ${SRC_DIR}/containers/global_array.cpp
+    ${SRC_DIR}/containers/index_map.cpp
     ${SRC_DIR}/containers/local_array.cpp
+    ${SRC_DIR}/containers/nd_local_array.cpp
+    ${SRC_DIR}/containers/mask_array.cpp
+    ${SRC_DIR}/containers/particle_mask.cpp
     ${SRC_DIR}/containers/particle_set_device.cpp
     ${SRC_DIR}/containers/sym_vector.cpp
     ${SRC_DIR}/containers/sym_vector_pointer_cache.cpp
@@ -98,22 +117,30 @@ set(SRC_FILES
     ${SRC_DIR}/device_limits.cpp
     ${SRC_DIR}/departing_particle_identification.cpp
     ${SRC_DIR}/mesh_hierarchy.cpp
+    ${SRC_DIR}/generic_function.cpp
+    ${SRC_DIR}/nd_host_array.cpp
     ${SRC_DIR}/global_mapping.cpp
     ${SRC_DIR}/parallel_initialisation.cpp
     ${SRC_DIR}/packing_unpacking.cpp
+    ${SRC_DIR}/particle_linear_index.cpp
     ${SRC_DIR}/pair_loop/cellwise_pair_list.cpp
     ${SRC_DIR}/pair_loop/cellwise_pair_list_simple.cpp
     ${SRC_DIR}/pair_loop/cellwise_pair_list_host.cpp
     ${SRC_DIR}/pair_loop/cellwise_pair_list_block.cpp
+    ${SRC_DIR}/pair_loop/pair_mask.cpp
+    ${SRC_DIR}/pair_loop/pair_utility.cpp
     ${SRC_DIR}/particle_dat.cpp
     ${SRC_DIR}/particle_group.cpp
     ${SRC_DIR}/particle_set.cpp
+    ${SRC_DIR}/parameters.cpp
     ${SRC_DIR}/loop/particle_loop_args.cpp
     ${SRC_DIR}/loop/particle_loop_base.cpp
     ${SRC_DIR}/loop/particle_loop_iteration_set.cpp
+    ${SRC_DIR}/loop/particle_loop_iteration_set_cache.cpp
     ${SRC_DIR}/loop/particle_loop_index.cpp
     ${SRC_DIR}/loop/particle_loop_utility.cpp
     ${SRC_DIR}/loop/pli_particle_dat.cpp
+    ${SRC_DIR}/loop/reductions/partition_mesh_cells_bins.cpp
     ${SRC_DIR}/particle_sub_group/cell_sub_group_selector.cpp
     ${SRC_DIR}/particle_sub_group/truncate_sub_group_selector.cpp
     ${SRC_DIR}/particle_sub_group/disjoint_union_sub_group_selector.cpp
@@ -128,7 +155,9 @@ set(SRC_FILES
     ${SRC_DIR}/particle_sub_group/sub_group_selector_utility.cpp
     ${SRC_DIR}/particle_group_temporary.cpp
     ${SRC_DIR}/particle_group_pointer_map.cpp
+    ${SRC_DIR}/profiling_cell_costs.cpp
     ${SRC_DIR}/utility.cpp
+    ${SRC_DIR}/utility_particle_io.cpp
     ${SRC_DIR}/utility_mesh_hierarchy_plotting.cpp)
 set(SRC_FILES_IGNORE "")
 check_added_file_list(${SRC_DIR} cpp "${SRC_FILES}" "${SRC_FILES_IGNORE}")
@@ -141,16 +170,22 @@ set(HEADER_FILES
     ${INCLUDE_DIR_NESO_PARTICLES}/access.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/algorithms/algorithms.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/algorithms/common.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/algorithms/integration.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/algorithms/dsmc/dsmc.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/algorithms/dsmc/cellwise_all_to_all.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/algorithms/dsmc/collision_cell_partition.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/algorithms/dsmc/collision_cell_rate_reduction.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/algorithms/dsmc/pair_sampler_ntc.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/algorithms/dsmc/pair_sampler_no_replacement.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/algorithms/cellwise_methods.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/algorithms/particle_data_movement.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/algorithms/nd_local_array_looping.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/algorithms/subdivide_cells_voronoi.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/algorithms/subdivide_cartesian_cells.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/algorithms/reduce_dat_cellwise.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/algorithms/unseen_value_extractor.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/cartesian_mesh/cartesian_h_mesh.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/cartesian_mesh/subdivide_cells_cartesian_h_mesh.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/cartesian_mesh/cartesian_h_mesh_function.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/cartesian_mesh/cartesian_cell_bin.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/cartesian_mesh/cartesian_periodic.hpp
@@ -170,6 +205,7 @@ set(HEADER_FILES
     ${INCLUDE_DIR_NESO_PARTICLES}/communication/communication_typedefs.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/communication/communication_utility.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/communication/global_move_communication.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/communication/global_key_value_lut_nodewise.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/compute_target.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/containers/blocked_binary_tree.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/containers/cell_dat.hpp
@@ -178,6 +214,7 @@ set(HEADER_FILES
     ${INCLUDE_DIR_NESO_PARTICLES}/containers/ephemeral_dats.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/containers/nd_index.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/containers/rng/rng.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/containers/rng/rng_generation_function.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/containers/rng/kernel_rng.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/containers/rng/host_rng_common.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/containers/rng/host_per_particle_block_rng.hpp
@@ -191,6 +228,9 @@ set(HEADER_FILES
     ${INCLUDE_DIR_NESO_PARTICLES}/containers/local_memory_interlaced.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/containers/lookup_table.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/containers/nd_local_array.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/containers/mask_array.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/containers/particle_mask.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/containers/index_map.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/containers/particle_set_device.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/containers/product_matrix.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/containers/resource_stack.hpp
@@ -219,25 +259,32 @@ set(HEADER_FILES
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/common/quadrature_point_mapper.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/boundary_interaction/boundary_interaction.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/boundary_interaction/boundary_interaction_2d.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/boundary_interaction/boundary_interaction_3d.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/boundary_interaction/boundary_interaction_common.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/dmplex_cell_serialise.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/dmplex_helper.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/dmplex_interface.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/dmplex_local_mapper.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/dmplex_mesh_coupler_dg0.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/dmplex_mesh_coupler_dg0_numbering_map.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/dmplex_project_evaluate.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/dmplex_utility.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/petsc_api_redirection.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/particle_cell_mapping/dmplex_2d_mapper.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/particle_cell_mapping/dmplex_3d_mapper.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/particle_cell_mapping/dmplex_host_mapper.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/petsc_common.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/petsc_utility.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/petsc_interface.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/project_evaluate/dmplex_function.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/project_evaluate/dmplex_function_mass_matrix.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/project_evaluate/dmplex_project_evaluate_base.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/project_evaluate/dmplex_project_evaluate_barycentric.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/project_evaluate/dmplex_project_evaluate_dg.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/voronoi_cell_volume.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/vtk/vtk.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/global_mapping.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/generic_function.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/global_move.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/global_move_exchange.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/local_mapping.hpp
@@ -252,13 +299,19 @@ set(HEADER_FILES
     ${INCLUDE_DIR_NESO_PARTICLES}/loop/particle_loop_utility.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/loop/particle_loop_index.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/loop/particle_loop_iteration_set.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/loop/particle_loop_iteration_set_cache.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/loop/particle_loop_args_impl.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/loop/particle_loop_impl.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/loop/particle_loop_reduction.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/loop/pli_particle_dat.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/loop/reductions/reductions.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/loop/reductions/reduction_context_cellwise_bins.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/loop/reductions/reduction_loop_cellwise_bins.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/loop/reductions/partition_mesh_cells_bins.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/mesh_hierarchy.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/mesh_hierarchy_data/mesh_hierarchy_container.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/mesh_hierarchy_data/mesh_hierarchy_data.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/mesh_hierarchy_data/generic_serial_container.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/mesh_hierarchy_data/serial_container.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/mesh_hierarchy_data/serial_interface.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/mesh_interface.hpp
@@ -270,6 +323,8 @@ set(HEADER_FILES
     ${INCLUDE_DIR_NESO_PARTICLES}/pair_loop/cellwise_pair_list_block.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/pair_loop/cellwise_pair_list_host.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/pair_loop/pair_loop.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/pair_loop/pair_mask.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/pair_loop/pair_utility.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/pair_loop/particle_pair_loop_args.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/pair_loop/particle_pair_loop_base.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/pair_loop/particle_pair_loop_index.hpp
@@ -284,6 +339,7 @@ set(HEADER_FILES
     ${INCLUDE_DIR_NESO_PARTICLES}/particle_group_pointer_map.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/particle_group_temporary.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/particle_io.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/particle_linear_index.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/particle_remover.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/particle_set.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/particle_spec.hpp
@@ -306,10 +362,14 @@ set(HEADER_FILES
     ${INCLUDE_DIR_NESO_PARTICLES}/particle_sub_group/discard_sub_group_selector.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/particle_sub_group/truncate_sub_group_selector.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/particle_sub_group/disjoint_union_sub_group_selector.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/nd_host_array.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/nd_host_array_impl.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/profiling.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/profiling_cell_costs.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/sycl_typedefs.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/typedefs.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/utility.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/utility_particle_io.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/utility_mesh_hierarchy_plotting.hpp)
 
 # Check that the files added above are not missing any files in the include
@@ -325,7 +385,12 @@ add_library(NESO-Particles SHARED ${SRC_FILES} ${HEADER_FILES})
 add_library(NESO-Particles::NESO-Particles ALIAS NESO-Particles)
 
 # Set standard
-set_property(TARGET NESO-Particles PROPERTY CXX_STANDARD 17)
+if(NOT DEFINED CMAKE_CXX_STANDARD)
+  set(CMAKE_CXX_STANDARD 17)
+endif()
+message(STATUS CMAKE_CXX_STANDARD " is " ${CMAKE_CXX_STANDARD})
+
+set_property(TARGET NESO-Particles PROPERTY CXX_STANDARD ${CMAKE_CXX_STANDARD})
 
 # Makes it easy to install + adds the files to the INCLUDE property of the lib
 # i.e. don't need target_include_dir.. also no GLOBS
@@ -383,7 +448,8 @@ if(NESO_PARTICLES_ENABLE_HDF5)
   # arises for certain versions of HDF5.
   enable_language(C)
   find_package(HDF5 REQUIRED)
-  if(HDF5_FOUND AND HDF5_IS_PARALLEL)
+  # HDF5 2.0 now sets HDF5_PROVIDES_PARALLEL instead of HDF5_IS_PARALLEL
+  if(HDF5_FOUND AND (HDF5_IS_PARALLEL OR HDF5_PROVIDES_PARALLEL))
     message(STATUS "Parallel HDF5 found")
     target_link_libraries(NESO-Particles PUBLIC HDF5::HDF5)
     target_compile_definitions(NESO-Particles PUBLIC NESO_PARTICLES_HDF5)

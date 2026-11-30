@@ -12,6 +12,12 @@
 
 namespace NESO::Particles::PetscInterface {
 
+/**
+ * This is the HMesh interface for DMPlex unstructured meshes. It can be used to
+ * create a Domain instance.
+ *
+ * @ingroup external_interfaces_petsc_dmplex_mesh_interface
+ */
 class DMPlexInterface : public HMesh {
 protected:
   bool allocated;
@@ -43,6 +49,8 @@ public:
   MPI_Comm comm;
   std::shared_ptr<DMPlexHelper> dmh;
   std::shared_ptr<DMPlexHelper> dmh_halo;
+
+  // Map from local id -> {remote rank, remote local ID, global index}.
   std::map<PetscInt, std::tuple<int, PetscInt, PetscInt>>
       map_local_lid_remote_lid;
 

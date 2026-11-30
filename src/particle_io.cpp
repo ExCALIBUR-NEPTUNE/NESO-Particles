@@ -44,6 +44,67 @@ template void H5Part::write_dat_column_wise<ParticleSubGroup, INT>(
     ParticleDatSharedPtr<INT> dat, hid_t dxpl, hid_t group_step, hid_t memspace,
     hid_t filespace, bool is_position);
 
+void H5Part::open_read_write() {
+  if (this->is_closed) {
+    this->plist_id = H5Pcreate(H5P_FILE_ACCESS);
+    H5CHK(H5Pset_fapl_mpio(this->plist_id, this->comm_pair.comm_parent,
+                           MPI_INFO_NULL));
+    H5CHK(this->file_id =
+              H5Fopen(this->filename.c_str(), H5F_ACC_RDWR, this->plist_id));
+    this->is_closed = false;
+  }
+}
+
+void H5Part::open_read() {
+  if (this->is_closed) {
+    this->plist_id = H5Pcreate(H5P_FILE_ACCESS);
+    H5CHK(H5Pset_fapl_mpio(this->plist_id, this->comm_pair.comm_parent,
+                           MPI_INFO_NULL));
+    H5CHK(this->file_id =
+              H5Fopen(this->filename.c_str(), H5F_ACC_RDONLY, this->plist_id));
+    this->is_closed = false;
+  }
+}
+
+void H5Part::enable_multi_dim_mode() { this->multi_dim_mode = true; }
+
+H5Part::H5Part(std::string filename, ParticleGroupSharedPtr particle_group,
+               SymStore syms)
+    : sycl_target(particle_group->sycl_target), filename(filename),
+      comm_pair(particle_group->sycl_target->comm_pair), sym_store(syms),
+      particle_group(particle_group), particle_sub_group(nullptr),
+      multi_dim_mode(false) {
+  this->plist_id = H5Pcreate(H5P_FILE_ACCESS);
+  H5CHK(H5Pset_fapl_mpio(this->plist_id, this->comm_pair.comm_parent,
+                         MPI_INFO_NULL));
+  this->file_id = H5Fcreate(this->filename.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT,
+                            this->plist_id);
+  this->is_closed = false;
+  this->step = 0;
+}
+
+H5Part::H5Part(std::string filename,
+               ParticleSubGroupSharedPtr particle_sub_group, SymStore syms)
+    : H5Part(filename, get_particle_group(particle_sub_group), syms) {
+  this->particle_sub_group = particle_sub_group;
+}
+
+H5Part::H5Part(std::string filename, SYCLTargetSharedPtr sycl_target)
+    : sycl_target(sycl_target), filename(filename),
+      comm_pair(sycl_target->comm_pair), particle_group(nullptr),
+      particle_sub_group(nullptr), multi_dim_mode(false) {
+  this->is_closed = true;
+  this->step = 0;
+}
+
+void H5Part::close() {
+  if (!this->is_closed) {
+    H5CHK(H5Fclose(this->file_id));
+    H5CHK(H5Pclose(this->plist_id));
+  }
+  this->is_closed = true;
+}
+
 void H5Part::write(INT step_in) {
   NESOASSERT(this->particle_group != nullptr,
              "There is no particle group to write from, maybe this H5Part "
@@ -127,7 +188,8 @@ ParticleSetSharedPtr H5Part::read(ParticleSpec &particle_spec, INT step,
 
     auto lambda_read_data = [&](const std::string name, const auto sym,
                                 auto *h_ptr) {
-      hid_t dset = H5Dopen(group_step, name.c_str(), H5P_DEFAULT);
+      hid_t dset;
+      H5CHK(dset = H5Dopen(group_step, name.c_str(), H5P_DEFAULT));
       H5CHK(H5Dread(dset, memtypeid(sym), memspace, filespace, dxpl, h_ptr));
       H5CHK(H5Dclose(dset));
     };
@@ -160,6 +222,56 @@ ParticleSetSharedPtr H5Part::read(ParticleSpec &particle_spec, INT step,
 
   this->sycl_target->profile_map.end_region(r0);
   return particle_set;
+}
+
+bool H5Part::rescale_coefficient_is_set(Sym<REAL> sym) {
+  return this->rescale_coefficients_real.count(sym);
+}
+bool H5Part::rescale_coefficient_is_set(Sym<INT> sym) {
+  return this->rescale_coefficients_int.count(sym);
+}
+
+REAL H5Part::get_rescale_coefficient(Sym<REAL> sym) {
+  if (this->rescale_coefficient_is_set(sym)) {
+    return this->rescale_coefficients_real[sym];
+  } else {
+    return 1.0;
+  }
+}
+
+INT H5Part::get_rescale_coefficient(Sym<INT> sym) {
+  if (this->rescale_coefficient_is_set(sym)) {
+    return this->rescale_coefficients_int[sym];
+  } else {
+    return 1;
+  }
+}
+
+void H5Part::set_rescale_coefficient(Sym<REAL> sym, const REAL value) {
+  NESOASSERT(this->sym_store.contains(sym),
+             "This H5Part instance does not contain a Sym<REAL> with name: " +
+                 sym.name);
+  if (this->rescale_coefficient_is_set(sym)) {
+    this->rescale_coefficients_real.erase(sym);
+  }
+
+  if (value != 1.0) {
+    this->rescale_coefficients_real[sym] = value;
+  }
+}
+
+void H5Part::set_rescale_coefficient(Sym<INT> sym, const INT value) {
+  NESOASSERT(this->sym_store.contains(sym),
+             "This H5Part instance does not contain a Sym<INT> with name: " +
+                 sym.name);
+
+  if (this->rescale_coefficient_is_set(sym)) {
+    this->rescale_coefficients_int.erase(sym);
+  }
+
+  if (value != 1) {
+    this->rescale_coefficients_int[sym] = value;
+  }
 }
 
 } // namespace NESO::Particles

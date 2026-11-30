@@ -13,6 +13,14 @@ This access descriptor describes exactly how the data will be accessed, e.g. rea
 The provided kernel must be written such that the result of execution of the loop is independent of the execution order of the loop, i.e. parallel and unsequenced in C++ terminology.
 The particle loop abstraction follows the particle loop abstraction in [SAUNDERS2018]_.
 
+.. warning::
+   The kernel function is compiled for and ran on the compute device. Variables
+   used by the kernel, e.g. captured by a lambda, must be copyable to the
+   device. Kernels which are lambda functions, like the examples here, should
+   use a copy capture (``=``) rather than a capture by reference (``&``). Data
+   in host allocated memory should be passed to the kernel via a construct such
+   as ``LocalArray``.
+
 Advection Example
 ~~~~~~~~~~~~~~~~~
 
@@ -111,6 +119,12 @@ The indices of the NDLocalArray are linearised such that the first index is the 
    * - Add
      - Access::NDLocalArray::Add<T, N>
      - fetch_add(i_0, ..., i_n-1, value) atomically increments the element referenced by the index with the passed value. Returns the previous value stored at the index. Users may assume that the memory region accessed is the same for all invocations of the kernel. Hence adding 1 for each particle gives a total ordering for each participating calls.
+   * - Max
+     - Access::NDLocalArray::Max<T, N>
+     - fetch_max(i_0, ..., i_n-1, value) atomically updates the element referenced by the index with the maximum of the passed value and the current value. Returns the previous value stored at the index. Users may assume that the memory region accessed is the same for all invocations of the kernel.
+   * - Min
+     - Access::NDLocalArray::Min<T, N>
+     - fetch_min(i_0, ..., i_n-1, value) atomically updates the element referenced by the index with the minimum of the passed value and the current value. Returns the previous value stored at the index. Users may assume that the memory region accessed is the same for all invocations of the kernel.
 
 GlobalArray
 ~~~~~~~~~~~

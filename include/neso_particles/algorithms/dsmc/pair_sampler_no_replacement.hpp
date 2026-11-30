@@ -2,8 +2,13 @@
 #define __NESO_PARTICLES_ALGORITHMS_DSMC_PAIR_SAMPLER_NO_REPLACEMENT_HPP_
 
 #include "../../compute_target.hpp"
+#include "../../containers/cell_dat.hpp"
+#include "../../containers/nd_local_array.hpp"
 #include "../../containers/rng/host_rng_common.hpp"
+#include "../../device_buffers.hpp"
+#include "../../nd_host_array.hpp"
 #include "../../pair_loop/cellwise_pair_list.hpp"
+#include "../../pair_loop/pair_mask.hpp"
 #include "collision_cell_partition.hpp"
 #include <memory>
 #include <vector>
@@ -13,6 +18,8 @@ namespace NESO::Particles::DSMC {
 /**
  * Class for sampling pairs of particles without replacement within a collision
  * cell.
+ *
+ * @ingroup algorithms_dsmc
  */
 class PairSamplerNoReplacement : public CellwisePairList {
 protected:
@@ -35,6 +42,8 @@ protected:
 
   std::unique_ptr<BufferDevice<INT>> d_max_pair_count;
 
+  PairMaskSharedPtr pair_mask;
+
 public:
   /// Disable (implicit) copies.
   PairSamplerNoReplacement(const PairSamplerNoReplacement &st) = delete;
@@ -44,11 +53,8 @@ public:
 
   virtual ~PairSamplerNoReplacement() = default;
 
-  // Compute device
-  SYCLTargetSharedPtr sycl_target;
-
   // Number of mesh cells
-  int cell_count{0};
+  int num_mesh_cells{0};
 
   // RNG Generation function.
   std::shared_ptr<RNGGenerationFunction<REAL>> rng_generation_function;
@@ -57,11 +63,11 @@ public:
    * Create a sampler for a given compute target and mesh cell count.
    *
    * @param sycl_target Compute device to use.
-   * @param cell_count Mesh cell count.
+   * @param num_mesh_cells Mesh cell count.
    * @param rng_generation_function Source of random samples.
    */
   PairSamplerNoReplacement(
-      SYCLTargetSharedPtr sycl_target, const int cell_count,
+      SYCLTargetSharedPtr sycl_target, const int num_mesh_cells,
       std::shared_ptr<RNGGenerationFunction<REAL>> rng_generation_function);
 
   /**
@@ -71,12 +77,26 @@ public:
    * within those collision cells.
    * @param species_id_a First species ID.
    * @param species_id_b Second species ID.
-   * @param map_cells_to_counts Map from mesh cell to counts for each collision
-   * cell.
+   * @param map_cell_to_num_pairs Map from mesh cell to counts for each
+   * collision cell.
    */
   void sample(CollisionCellPartitionSharedPtr collision_cell_partition,
               const INT species_id_a, const INT species_id_b,
-              const std::vector<std::vector<int>> &map_cells_to_counts);
+              NDLocalArraySharedPtr<int, 2> &map_cell_to_num_pairs);
+
+  /**
+   * Sample pairs in each collision cell between species A and B.
+   *
+   * @param collision_cell_partition Map from collision cells to particles
+   * within those collision cells.
+   * @param species_id_a First species ID.
+   * @param species_id_b Second species ID.
+   * @param map_cell_to_num_pairs Map from mesh cell to counts for each
+   * collision cell.
+   */
+  void sample(CollisionCellPartitionSharedPtr collision_cell_partition,
+              const INT species_id_a, const INT species_id_b,
+              NDHostArraySharedPtr<int, 2> &map_cell_to_num_pairs);
 
   /**
    * Get a description of the pair list accessible on the device.
@@ -92,6 +112,17 @@ public:
    * @returns Container of pairs for each cell.
    */
   virtual CellwisePairListHostMap get_host_pair_list() override;
+
+  /**
+   * @returns The number of pairs in the pair list.
+   */
+  virtual INT get_num_pairs() override;
+
+  /**
+   * @returns The PairMask which can be used to mask off pairs. By default all
+   * pairs will be enabled.
+   */
+  virtual PairMaskSharedPtr get_pair_mask() override;
 };
 
 } // namespace NESO::Particles::DSMC

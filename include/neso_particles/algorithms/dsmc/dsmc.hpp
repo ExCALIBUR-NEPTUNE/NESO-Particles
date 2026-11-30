@@ -3,6 +3,7 @@
 
 #include "cellwise_all_to_all.hpp"
 #include "collision_cell_partition.hpp"
+#include "collision_cell_rate_reduction.hpp"
 #include "pair_sampler_no_replacement.hpp"
 #include "pair_sampler_ntc.hpp"
 

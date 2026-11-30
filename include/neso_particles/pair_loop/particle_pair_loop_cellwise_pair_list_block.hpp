@@ -17,6 +17,8 @@ class ParticlePairLoopCellwisePairListBlock
     : public ParticlePairLoopArgs<ARGS...> {
 
 protected:
+  std::size_t kernel_type_id{0};
+
   /// The types of the parameters for the outside loops.
   using loop_parameter_type =
       typename ParticlePairLoopArgs<ARGS...>::loop_parameter_type;
@@ -49,6 +51,20 @@ protected:
     return num_pairs;
   }
 
+  std::optional<ProfileRegion> profile_region;
+
+  virtual inline void profile_region_initialise() override {
+
+    this->profile_region = this->sycl_target->profile_map.start_region(
+        "ParticlePairLoopCellwisePairListBlock", this->name,
+        ProfileRegionType::PER_ELEMENT_TIMING);
+  }
+
+  virtual inline void profile_region_finalise() override {
+
+    this->sycl_target->profile_map.end_region(this->profile_region);
+  }
+
 public:
   std::vector<
       CellwisePairListAbsolute<ParticleGroup, CellwisePairListBlockInterface>>
@@ -61,7 +77,7 @@ public:
    * @param name Name for ParticlePairLoop.
    * @param pair_lists Vector of CellwisePairListAbsolute pair lists.
    * @param kernel Kernel for pair loop.
-   * @param args... Arguments for pair loop.
+   * @param args Arguments for pair loop.
    */
   ParticlePairLoopCellwisePairListBlock(
       std::string name,
@@ -73,6 +89,7 @@ public:
                                       nullptr, args...),
         pair_lists(pair_lists), kernel(particle_pair_loop_kernel(kernel)) {
 
+    this->kernel_type_id = typeid(KERNEL).hash_code();
     if (pair_lists.size()) {
       this->num_pair_lists = pair_lists.size();
       this->particle_group_A = get_particle_group(pair_lists[0].A);
@@ -111,8 +128,16 @@ public:
          [[maybe_unused]] const std::optional<int> cell_end =
              std::nullopt) override {
 
-    this->profile_region = this->sycl_target->profile_map.start_region(
-        "ParticlePairLoopCellwisePairListBlock", this->name);
+    NESOASSERT(
+        cell_start == std::nullopt,
+        "ParticlePairLoopCellwisePairListBlock does not support "
+        "execution over a range of cells. (offset for loop linear index)");
+    NESOASSERT(
+        cell_end == std::nullopt,
+        "ParticlePairLoopCellwisePairListBlock does not support "
+        "execution over a range of cells. (offset for loop linear index)");
+
+    this->profile_region_initialise();
 
     INT pair_list_counts_es = 0;
     int block_size = 0;
@@ -215,7 +240,7 @@ public:
 
                 // These barriers seem to avoid a failure in acpp
                 // omp.accelerated?
-                idx.barrier(sycl::access::fence_space::local_space);
+                sycl::group_barrier(idx.get_group());
                 if (wavex == wave) {
                   ParticlePairLoopImplementation::ParticlePairLoopIteration
                       iteration;
@@ -225,6 +250,7 @@ public:
                   ParticleLoopImplementation::ParticleLoopIteration iteration_B;
 
                   iteration.pair_index = linear_index;
+                  iteration.loop_pair_index = linear_index;
 
                   iteration_A.local_sycl_index = idx.get_local_linear_id();
                   iteration_A.local_sycl_range =
@@ -248,8 +274,6 @@ public:
 
                 // These barriers seem to avoid a failure in acpp
                 // omp.accelerated?
-                idx.barrier(sycl::access::fence_space::local_space);
-
                 sycl::group_barrier(idx.get_group());
               }
 
@@ -319,6 +343,7 @@ public:
                   ParticleLoopImplementation::ParticleLoopIteration iteration_B;
 
                   iteration.pair_index = linear_index;
+                  iteration.loop_pair_index = linear_index;
 
                   iteration_A.local_sycl_index = idx.get_local_linear_id();
                   iteration_A.local_sycl_range =
@@ -355,10 +380,11 @@ public:
  * Create a ParticlePairLoop from cellwise pair lists. This is a helper function
  * to create instances of ParticlePairLoopCellwisePairList.
  *
+ * @ingroup particle_pair_loop_functions
  * @param name Name for ParticlePairLoop.
  * @param pair_lists Vector of CellwisePairListAbsolute pair lists.
  * @param kernel Kernel for pair loop.
- * @param args... Arguments for pair loop.
+ * @param args Arguments for pair loop.
  * @returns ParticlePairLoop for iteration set and arguments.
  */
 template <typename KERNEL, typename... ARGS>
@@ -378,9 +404,10 @@ inline ParticlePairLoopBaseSharedPtr particle_pair_loop(
  * Create a ParticlePairLoop from cellwise pair lists. This is a helper function
  * to create instances of ParticlePairLoopCellwisePairList.
  *
+ * @ingroup particle_pair_loop_functions
  * @param pair_lists Vector of CellwisePairListAbsolute pair lists.
  * @param kernel Kernel for pair loop.
- * @param args... Arguments for pair loop.
+ * @param args Arguments for pair loop.
  * @returns ParticlePairLoop for iteration set and arguments.
  */
 template <typename KERNEL, typename... ARGS>
