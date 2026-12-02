@@ -1,6 +1,6 @@
 #ifndef _NESO_PARTICLES_CARTESIAN_MESH_CARTESIAN_H_MESH_HPP_
 #define _NESO_PARTICLES_CARTESIAN_MESH_CARTESIAN_H_MESH_HPP_
-#include "../mesh_interface.hpp"
+#include "../mesh_interface/h_mesh.hpp"
 
 #include "../external_interfaces/vtk/vtk.hpp"
 #include <array>

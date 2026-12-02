@@ -2,7 +2,7 @@
 #define _NESO_PARTICLES_DMPLEX_INTERFACE_HPP_
 
 #include "../../mesh_hierarchy_data/mesh_hierarchy_data.hpp"
-#include "../../mesh_interface.hpp"
+#include "../../mesh_interface/h_mesh.hpp"
 #include "../common/local_claim.hpp"
 #include "dmplex_helper.hpp"
 #include "petsc_common.hpp"

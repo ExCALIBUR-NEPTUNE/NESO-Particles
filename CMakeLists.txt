@@ -314,7 +314,8 @@ set(HEADER_FILES
     ${INCLUDE_DIR_NESO_PARTICLES}/mesh_hierarchy_data/generic_serial_container.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/mesh_hierarchy_data/serial_container.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/mesh_hierarchy_data/serial_interface.hpp
-    ${INCLUDE_DIR_NESO_PARTICLES}/mesh_interface.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/mesh_interface/h_mesh.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/mesh_interface/mesh_interface.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/mesh_interface_local_decomp.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/packing_unpacking.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/pair_loop/cellwise_pair_list.hpp
