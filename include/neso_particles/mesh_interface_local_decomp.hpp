@@ -1,6 +1,6 @@
 #ifndef _NESO_PARTICLES_MESH_INTERFACE_LOCAL_DECOMP
 #define _NESO_PARTICLES_MESH_INTERFACE_LOCAL_DECOMP
-#include "mesh_interface.hpp"
+#include "mesh_interface/h_mesh.hpp"
 #include "typedefs.hpp"
 #include <cstdint>
 #include <cstdlib>

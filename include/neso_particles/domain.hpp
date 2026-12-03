@@ -3,7 +3,7 @@
 #include "compute_target.hpp"
 #include "local_mapping.hpp"
 #include "mesh_hierarchy.hpp"
-#include "mesh_interface.hpp"
+#include "mesh_interface/h_mesh.hpp"
 #include "particle_dat.hpp"
 #include "profiling_cell_costs.hpp"
 #include "typedefs.hpp"

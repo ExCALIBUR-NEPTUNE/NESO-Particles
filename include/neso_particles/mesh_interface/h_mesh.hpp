@@ -1,7 +1,7 @@
-#ifndef _NESO_PARTICLES_MESH_INTERFACE
-#define _NESO_PARTICLES_MESH_INTERFACE
-#include "mesh_hierarchy.hpp"
-#include "typedefs.hpp"
+#ifndef _NESO_PARTICLES_MESH_INTERFACE_H_MESH_HPP_
+#define _NESO_PARTICLES_MESH_INTERFACE_H_MESH_HPP_
+#include "../mesh_hierarchy.hpp"
+#include "../typedefs.hpp"
 
 #include <array>
 #include <cstdint>
