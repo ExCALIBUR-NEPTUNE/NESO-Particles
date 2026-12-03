@@ -1,8 +1,10 @@
 #ifndef _NESO_PARTICLES_MESH_INTERFACE_MESH_FUNCTION_INTERFACE_HPP_
 #define _NESO_PARTICLES_MESH_INTERFACE_MESH_FUNCTION_INTERFACE_HPP_
 
-#include <memory>
+#include "../particle_spec.hpp"
+#include "../typedefs.hpp"
 #include <map>
+#include <memory>
 #include <string>
 
 /**
@@ -24,9 +26,58 @@ class SubMesh;
 class FunctionSpace;
 class Function;
 using SubMeshInterfaceSharedPtr = std::shared_ptr<SubMeshInterface>;
-using SubMeshSharedPtr = std::shared_ptr<SubMesh>;
-using FunctionSpaceSharedPtr = std::shared_ptr<FunctionSpace>;
 using FunctionSharedPtr = std::shared_ptr<Function>;
+
+class SubMeshContext {};
+class FunctionSpaceContext {};
+class FunctionContext {};
+
+/**
+ * This type references a portion of mesh. This portion could be the entire mesh
+ * or a sub set, e.g. one or more boundary regions.
+ *
+ * @ingroup mesh_function_interface
+ */
+class SubMesh {
+protected:
+  std::weak_ptr<SubMeshContext> context;
+
+public:
+  /// The index of the region within the mesh.
+  int label;
+};
+
+/**
+ * This type is a handle to a function space defined over a SubMesh.
+ *
+ * @ingroup mesh_function_interface
+ */
+class FunctionSpace {
+protected:
+  std::weak_ptr<FunctionSpaceContext> context;
+
+public:
+  /// The mesh region that the function space is defined on.
+  SubMesh sub_mesh;
+  /// The name of the function space.
+  std::string name;
+  /// The order, e.g. polynomial order, of the function space.
+  int order;
+};
+
+/**
+ * Abstract handle for a function in a FunctionSpace.
+ *
+ * @ingroup mesh_function_interface
+ */
+class Function {
+protected:
+  std::weak_ptr<FunctionContext> context;
+
+public:
+  /// The function space for this function.
+  FunctionSpace function_space;
+};
 
 /**
  * This type wraps all the regions of the mesh that can be interfaced with in
@@ -38,7 +89,7 @@ using FunctionSharedPtr = std::shared_ptr<Function>;
 class SubMeshInterface {
 protected:
 public:
-  
+  virtual ~SubMeshInterface();
 
   /**
    * This method should be called with a collection of particles prior to
@@ -47,7 +98,7 @@ public:
    * @param particles ParticleGroup or ParticleSubGroup of particles whose
    * positions are about to be updated, e.g. in a time stepping operation.
    */
-  void pre_integration(std::shared_ptr<ParticleGroup> particles);
+  virtual void pre_integration(std::shared_ptr<ParticleGroup> particles) = 0;
 
   /**
    * This method should be called with a collection of particles prior to
@@ -56,7 +107,7 @@ public:
    * @param particles ParticleGroup or ParticleSubGroup of particles whose
    * positions are about to be updated, e.g. in a time stepping operation.
    */
-  void pre_integration(std::shared_ptr<ParticleSubGroup> particles);
+  virtual void pre_integration(std::shared_ptr<ParticleSubGroup> particles) = 0;
 
   /**
    * Call after updating to find particles whose trajectories intersect a
@@ -67,8 +118,8 @@ public:
    * @returns Map from sub meshes to a ParticleSubGroup of particles which
    * crossed the boundary elements which form the sub mesh.
    */
-  [[nodiscard]] std::map<SubMeshSharedPtr, ParticleSubGroupSharedPtr>
-  post_integration(std::shared_ptr<ParticleGroup> particles);
+  [[nodiscard]] virtual std::map<SubMesh, ParticleSubGroupSharedPtr>
+  post_integration(std::shared_ptr<ParticleGroup> particles) = 0;
 
   /**
    * Call after updating to find particles whose trajectories intersect a
@@ -79,135 +130,182 @@ public:
    * @returns Map from sub meshes to a ParticleSubGroup of particles which
    * crossed the boundary elements which form the SubMesh.
    */
-  [[nodiscard]] std::map<SubMeshSharedPtr, ParticleSubGroupSharedPtr>
-  post_integration(std::shared_ptr<ParticleSubGroup> particles);
+  [[nodiscard]] virtual std::map<SubMesh, ParticleSubGroupSharedPtr>
+  post_integration(std::shared_ptr<ParticleSubGroup> particles) = 0;
+
+  /**
+   * Create a new function on a given function space.
+   *
+   * @param function_space Function space on which to create a new function.
+   * @returns New function object.
+   */
+  virtual FunctionSharedPtr
+  create_function(const FunctionSpace &function_space) = 0;
+
+  /**
+   * Project particle data onto a function. This function call is
+   * equivalent to calling:
+   *
+   * function_project_initialise(func);
+   * function_project_contribute(particle_sub_group, sym, component,
+   *                             is_ephemeral, func);
+   * function_project_finalise(func);
+   *
+   * Must be called collectively on the communicator.
+   *
+   * @param particle_sub_group ParticleSubGroup to project onto function.
+   * @param sym Sym<REAL> Particle property to use as source weights.
+   * @param component Component of particle property to use as source weights.
+   * @param is_ephemeral Indicate if the particle weights are in an EphemeralDat
+   * or ParticleDat.
+   * @param func Function to project onto.
+   */
+  virtual void function_project(ParticleSubGroupSharedPtr particle_sub_group,
+                                Sym<REAL> sym, const int component,
+                                const bool is_ephemeral,
+                                FunctionSharedPtr func) = 0;
+
+  /**
+   * Project particle data onto a function. This function call is
+   * equivalent to calling:
+   *
+   * function_project_initialise(func);
+   * function_project_contribute(particle_group, sym, component,
+   *                             is_ephemeral, func);
+   * function_project_finalise(func);
+   *
+   * Must be called collectively on the communicator.
+   *
+   * @param particle_group ParticleGroup to project onto function.
+   * @param sym Sym<REAL> Particle property to use as source weights.
+   * @param component Component of particle property to use as source weights.
+   * @param is_ephemeral Indicate if the particle weights are in an EphemeralDat
+   * or ParticleDat.
+   * @param func Function to project onto.
+   */
+  virtual void function_project(ParticleGroupSharedPtr particle_group,
+                                Sym<REAL> sym, const int component,
+                                const bool is_ephemeral,
+                                FunctionSharedPtr func) = 0;
+
+  /**
+   * A function_project call is equivalent to calling:
+   *
+   * function_project_initialise(func);
+   * function_project_contribute(particle_sub_group, sym, component,
+   *                             is_ephemeral, func);
+   * function_project_finalise(func);
+   *
+   * This method initialises the destination function for projection. Must be
+   * called collectively on the communicator.
+   *
+   * @param func Function to project onto.
+   */
+  virtual void function_project_initialise(FunctionSharedPtr func) = 0;
+
+  /**
+   * A function_project call is equivalent to calling:
+   *
+   * function_project_initialise(func);
+   * function_project_contribute(particle_sub_group, sym, component,
+   *                             is_ephemeral, func);
+   * function_project_finalise(func);
+   *
+   * This method adds the contributions from the particles in the
+   * particle_sub_group to the projection. Must be called collectively on the
+   * communicator.
+   *
+   * @param particle_sub_group ParticleSubGroup to project onto function.
+   * @param sym Sym<REAL> Particle property to use as source weights.
+   * @param component Component of particle property to use as source weights.
+   * @param is_ephemeral Indicate if the particle weights are in an EphemeralDat
+   * or ParticleDat.
+   * @param func Function to project onto.
+   */
+  virtual void function_project_contribute(
+      ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+      const int component, const bool is_ephemeral, FunctionSharedPtr func) = 0;
+
+  /**
+   * A function_project call is equivalent to calling:
+   *
+   * function_project_initialise(func);
+   * function_project_contribute(particle_group, sym, component,
+   *                             is_ephemeral, func);
+   * function_project_finalise(func);
+   *
+   * This method adds the contributions from the particles in the
+   * particle_sub_group to the projection. Must be called collectively on the
+   * communicator.
+   *
+   * @param particle_group ParticleGroup to project onto function.
+   * @param sym Sym<REAL> Particle property to use as source weights.
+   * @param component Component of particle property to use as source weights.
+   * @param is_ephemeral Indicate if the particle weights are in an EphemeralDat
+   * or ParticleDat.
+   * @param func Function to project onto.
+   */
+  virtual void function_project_contribute(
+      ParticleGroupSharedPtr particle_group, Sym<REAL> sym, const int component,
+      const bool is_ephemeral, FunctionSharedPtr func) = 0;
+
+  /**
+   * A function_project call is equivalent to calling:
+   *
+   * function_project_initialise(func);
+   * function_project_contribute(particle_sub_group, sym, component,
+   *                             is_ephemeral, func);
+   * function_project_finalise(func);
+   *
+   * This method must be called after all contributions to the projection have
+   * been made with function_project_contribute. Must be called collectively on
+   * the communicator.
+   *
+   * @param func Function to project onto.
+   */
+  virtual void function_project_finalise(FunctionSharedPtr func) = 0;
+
+  /**
+   * Evaluate particle data from a function. Must be called collectively on the
+   * communicator.
+   *
+   * @param particle_sub_group ParticleSubGroup to containing destination
+   * particles for evaluation.
+   * @param sym Sym<REAL> Particle property to overwrite with function
+   * evaluations.
+   * @param component Component of particle property to write evalauations to.
+   * @param is_ephemeral Indicate if the particle evaluations are in an
+   * EphemeralDat or ParticleDat.
+   * @param func Function to evaluate at particle locations.
+   */
+  virtual void function_evaluate(ParticleSubGroupSharedPtr particle_sub_group,
+                                 Sym<REAL> sym, const int component,
+                                 const bool is_ephemeral,
+                                 FunctionSharedPtr func) = 0;
+
+  /**
+   * Evaluate particle data from a function. Must be called collectively on the
+   * communicator.
+   *
+   * @param particle_group ParticleGroup to containing destination
+   * particles for evaluation.
+   * @param sym Sym<REAL> Particle property to overwrite with function
+   * evaluations.
+   * @param component Component of particle property to write evalauations to.
+   * @param is_ephemeral Indicate if the particle evaluations are in an
+   * EphemeralDat or ParticleDat.
+   * @param func Function to evaluate at particle locations.
+   */
+  virtual void function_evaluate(ParticleGroupSharedPtr particle_group,
+                                 Sym<REAL> sym, const int component,
+                                 const bool is_ephemeral,
+                                 FunctionSharedPtr func) = 0;
 
   /**
    * Free the instance. Must be called. Collective on the communicator.
    */
   virtual void free() = 0;
 };
-
-/**
- * This type references a portion of mesh. This portion could be the entire mesh
- * or a sub set, e.g. one or more boundary regions.
- *
- * @ingroup mesh_function_interface
- */
-class SubMesh {
-protected:
-public:
-  /// The SubMeshInterface that created this SubMesh instance.
-  
-
-};
-
-/**
- * This type is a handle to a function space defined over a SubMesh.
- *
- * @ingroup mesh_function_interface
- */
-class FunctionSpace {
-protected:
-public:
-
-};
-
-/**
- * Abstract handle for a function in a FunctionSpace.
- *
- * @ingroup mesh_function_interface
- */
-class Function {
-protected:
-public:
-
-};
-
-/**
- * TODO
- *
- * @ingroup mesh_function_interface
- *
- * @param sub_mesh_interface SubMeshInterface containing the sub mesh with the
- * given ID.
- * @param sub_mesh_id Integer identifier for the SubMesh to obtain.
- * @returns SubMesh corresponding to identifer.
- */
-[[nodiscard]] inline SubMeshSharedPtr get_sub_mesh(
-    const SubMeshInterfaceSharedPtr sub_mesh_interface,
-    const int sub_mesh_id
-){
-  return nullptr;
-}
-
-/**
- * TODO
- *
- * @ingroup mesh_function_interface
- *
- * @param sub_mesh SubMesh describing the mesh the function is defined over.
- * @param function_space_name Identifying name for the function space.
- * @param order Order, e.g. polynomial order, of the function space.
- */
-[[nodiscard]] inline FunctionSpaceSharedPtr function_space(
-    const SubMeshSharedPtr sub_mesh_interface,
-    const std::string function_space_name,
-    const int order
-){
-  return nullptr;
-}
-
-/**
- * TODO
- *
- * @ingroup mesh_function_interface
- *
- * @param function_space Function space to create a new function in.
- * @param function_space_name Identifying name for the function space.
- * @param order Order, e.g. polynomial order, of the function space.
- */
-[[nodiscard]] inline FunctionSpaceSharedPtr function(
-    const FunctionSpaceSharedPtr function_space
-){
-  return nullptr;
-}
-
-
-
-
-
-
-
-
-
-
-/**
- + get_sub_mesh(int identifier): SubMesh
- + pre_integration()
- + post_integration()
- + free()
-}
-abstract class SubMesh {
- + sub_mesh_interface: SubMeshInterface
- + create_function_space(name, order): FunctionSpace
-}
-abstract class FunctionSpace {
- + sub_mesh: SubMesh
- + create_function(): Function
- + function_project_initialise()
- + function_project_contribute()
- + function_project_finalise()
- + function_project()
- + function_evaluate()
-}
-abstract class Function {
- + function_space: FunctionSpace
-}
-*/
-
-
-
-}
+} // namespace NESO::Particles
 
 #endif
