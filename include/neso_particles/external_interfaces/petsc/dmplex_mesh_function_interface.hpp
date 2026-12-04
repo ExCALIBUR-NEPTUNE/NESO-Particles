@@ -1,0 +1,180 @@
+#ifndef _NESO_PARTICLES_DMPLEX_MESH_FUNCTION_INTERFACE_HPP_
+#define _NESO_PARTICLES_DMPLEX_MESH_FUNCTION_INTERFACE_HPP_
+
+#include "../../mesh_interface/mesh_function_interface.hpp"
+#include "boundary_interaction/boundary_interaction_2d.hpp"
+#include "boundary_interaction/boundary_interaction_3d.hpp"
+#include "project_evaluate/dmplex_function.hpp"
+
+#include <map>
+#include <memory>
+
+namespace NESO::Particles::PetscInterface {
+
+/**
+ * SubMeshInterface for DMPlex meshes.
+ */
+class DMPlexSubMeshInterface : public SubMeshInterface {
+protected:
+  std::shared_ptr<BoundaryInteraction2D> boundary_interaction_2d;
+  std::shared_ptr<BoundaryInteraction3D> boundary_interaction_3d;
+  BoundaryInteractionCommon *boundary_interaction_common;
+  int ndim;
+
+  inline DMPlexFunctionSharedPtr cast(FunctionSharedPtr ptr) {
+    DMPlexFunctionSharedPtr c = std::dynamic_pointer_cast<DMPlexFunction>(ptr);
+    NESOASSERT(
+        c != nullptr,
+        "Bad pointer cast. Is the passed function actually a DMPlexFunction?");
+    return c;
+  }
+
+public:
+  virtual ~DMPlexSubMeshInterface();
+
+  /// Map from dimensions to SubGroups
+  std::map<PetscInt, std::map<PetscInt, SubMesh>> map_dimension_to_sub_meshes;
+
+  /**
+   * TODO
+   */
+  DMPlexSubMeshInterface(
+      SYCLTargetSharedPtr sycl_target, DMPlexInterfaceSharedPtr mesh,
+      std::map<PetscInt, std::vector<PetscInt>> &boundary_groups,
+      const REAL tol = 0.0,
+      std::optional<Sym<REAL>> previous_position_sym = std::nullopt) {
+
+    this->ndim = mesh->get_ndim();
+    NESOASSERT((ndim == 2) || (ndim == 3), "Unknown number of dimensions.");
+
+    if (this->ndim == 2) {
+      this->boundary_interaction_2d = std::make_shared<BoundaryInteraction2D>(
+          sycl_target, mesh, boundary_groups, tol, previous_position_sym);
+      this->boundary_interaction_common =
+          std::dynamic_pointer_cast<BoundaryInteractionCommon>(
+              this->boundary_interaction_2d)
+              .get();
+    } else {
+      this->boundary_interaction_3d = std::make_shared<BoundaryInteraction3D>(
+          sycl_target, mesh, boundary_groups, tol, previous_position_sym);
+      this->boundary_interaction_common =
+          std::dynamic_pointer_cast<BoundaryInteractionCommon>(
+              this->boundary_interaction_3d)
+              .get();
+    }
+
+    SubMesh interior_sub_mesh;
+    interior_sub_mesh.label = 0;
+    this->map_dimension_to_sub_meshes[this->ndim][0] = interior_sub_mesh;
+
+    for (auto &bx : boundary_groups) {
+      SubMesh boundary_sub_mesh;
+      boundary_sub_mesh.label = bx.first;
+      this->map_dimension_to_sub_meshes[this->ndim - 1][bx.first] =
+          boundary_sub_mesh;
+    }
+  }
+
+  virtual void
+  pre_integration(std::shared_ptr<ParticleGroup> particles) override {
+    return this->boundary_interaction_common->pre_integration(particles);
+  }
+  virtual void
+  pre_integration(std::shared_ptr<ParticleSubGroup> particles) override {
+    return this->boundary_interaction_common->pre_integration(particles);
+  }
+
+protected:
+  template <typename GROUP>
+  [[nodiscard]] inline std::map<SubMesh, ParticleSubGroupSharedPtr>
+  post_integration_inner(std::shared_ptr<GROUP> particles) {
+    auto groups =
+        this->boundary_interaction_common->post_integration(particles);
+    std::map<SubMesh, ParticleSubGroupSharedPtr> o;
+    for (auto &gx : groups) {
+      o[SubMesh{gx.first}] = gx.second;
+    }
+    return o;
+  }
+
+public:
+  [[nodiscard]] virtual std::map<SubMesh, ParticleSubGroupSharedPtr>
+  post_integration(std::shared_ptr<ParticleGroup> particles) override {
+    return this->post_integration_inner(particles);
+  }
+  [[nodiscard]] virtual std::map<SubMesh, ParticleSubGroupSharedPtr>
+  post_integration(std::shared_ptr<ParticleSubGroup> particles) override {
+    return this->post_integration_inner(particles);
+  }
+
+  virtual FunctionSharedPtr
+  create_function(const FunctionSpace &function_space) override {
+    return nullptr;
+  }
+
+protected:
+  template <typename GROUP>
+  inline void function_project_inner(std::shared_ptr<GROUP> particle_sub_group,
+                                     Sym<REAL> sym, const int component,
+                                     const bool is_ephemeral,
+                                     FunctionSharedPtr func) {
+
+    this->function_project_initialise(func);
+    this->function_project_contribute(particle_sub_group, sym, component,
+                                      is_ephemeral, func);
+    this->function_project_finalise(func);
+  }
+
+public:
+  virtual void function_project(ParticleSubGroupSharedPtr particle_sub_group,
+                                Sym<REAL> sym, const int component,
+                                const bool is_ephemeral,
+                                FunctionSharedPtr func) override {
+    return this->function_project_inner(particle_sub_group, sym, component,
+                                        is_ephemeral, func);
+  }
+
+  virtual void function_project(ParticleGroupSharedPtr particle_group,
+                                Sym<REAL> sym, const int component,
+                                const bool is_ephemeral,
+                                FunctionSharedPtr func) override {
+    return this->function_project_inner(particle_group, sym, component,
+                                        is_ephemeral, func);
+  }
+
+  virtual void function_project_initialise(FunctionSharedPtr func) override {
+    return this->boundary_interaction_common->function_project_initialise(
+        this->cast(func));
+  }
+
+  virtual void
+  function_project_contribute(ParticleSubGroupSharedPtr particle_sub_group,
+                              Sym<REAL> sym, const int component,
+                              const bool is_ephemeral,
+                              FunctionSharedPtr func) override {
+    return this->boundary_interaction_common->function_project_contribute(
+        particle_sub_group, sym, component, is_ephemeral, this->cast(func));
+  }
+
+  virtual void function_project_contribute(
+      ParticleGroupSharedPtr particle_group, Sym<REAL> sym, const int component,
+      const bool is_ephemeral, FunctionSharedPtr func) override {}
+
+  virtual void function_project_finalise(FunctionSharedPtr func) override {}
+
+  virtual void function_evaluate(ParticleSubGroupSharedPtr particle_sub_group,
+                                 Sym<REAL> sym, const int component,
+                                 const bool is_ephemeral,
+                                 FunctionSharedPtr func) override {}
+
+  virtual void function_evaluate(ParticleGroupSharedPtr particle_group,
+                                 Sym<REAL> sym, const int component,
+                                 const bool is_ephemeral,
+                                 FunctionSharedPtr func) override {}
+
+  virtual void free() override { this->boundary_interaction_common->free(); }
+};
+
+} // namespace NESO::Particles::PetscInterface
+
+#endif

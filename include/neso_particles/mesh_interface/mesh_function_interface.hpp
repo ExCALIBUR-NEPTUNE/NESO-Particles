@@ -28,9 +28,10 @@ class Function;
 using SubMeshInterfaceSharedPtr = std::shared_ptr<SubMeshInterface>;
 using FunctionSharedPtr = std::shared_ptr<Function>;
 
-class SubMeshContext {};
-class FunctionSpaceContext {};
-class FunctionContext {};
+/**
+ * Common context type that all downstream objects can inherit.
+ */
+class SubMeshInterfaceContext {};
 
 /**
  * This type references a portion of mesh. This portion could be the entire mesh
@@ -40,11 +41,25 @@ class FunctionContext {};
  */
 class SubMesh {
 protected:
-  std::weak_ptr<SubMeshContext> context;
+  std::weak_ptr<SubMeshInterfaceContext> context;
 
 public:
   /// The index of the region within the mesh.
   int label;
+
+  SubMesh() = default;
+
+  /**
+   * @param label Label for SubMesh.
+   */
+  SubMesh(const int label) : label(label) {}
+
+  bool operator<(const SubMesh &sub_mesh) const {
+    return this->label < sub_mesh.label;
+  }
+  bool operator==(const SubMesh &sub_mesh) const {
+    return this->label == sub_mesh.label;
+  }
 };
 
 /**
@@ -54,7 +69,7 @@ public:
  */
 class FunctionSpace {
 protected:
-  std::weak_ptr<FunctionSpaceContext> context;
+  std::weak_ptr<SubMeshInterfaceContext> context;
 
 public:
   /// The mesh region that the function space is defined on.
@@ -72,9 +87,10 @@ public:
  */
 class Function {
 protected:
-  std::weak_ptr<FunctionContext> context;
+  std::weak_ptr<SubMeshInterfaceContext> context;
 
 public:
+  virtual ~Function();
   /// The function space for this function.
   FunctionSpace function_space;
 };

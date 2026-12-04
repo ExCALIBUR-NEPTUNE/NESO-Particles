@@ -3,6 +3,7 @@
 
 #include "boundary/boundary_mesh_interface.hpp"
 #include "device_buffers.hpp"
+#include "mesh_interface/mesh_function_interface.hpp"
 #include <string>
 
 namespace NESO::Particles {
@@ -58,7 +59,7 @@ void prepare_surface_function_evaluate(
 /**
  * Generic function type to represent finite element functions.
  */
-class GenericFunction {
+class GenericFunction : public Function {
 
   friend void prepare_surface_function_evaluate(
       BoundaryMeshInterfaceSharedPtr boundary_mesh_interface,
