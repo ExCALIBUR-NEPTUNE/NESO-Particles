@@ -115,6 +115,48 @@ void DMPlexProjectEvaluateDG::project(
   this->project_inner(particle_sub_group, sym);
 }
 
+void DMPlexProjectEvaluateDG::project(ParticleGroupSharedPtr particle_group,
+                                      Sym<REAL> sym,
+                                      DMPlexFunctionSharedPtr func) {
+  this->project_initialise(func);
+  this->project_contribute(particle_group, sym, func);
+  this->project_finalise(func);
+}
+
+void DMPlexProjectEvaluateDG::project(
+    ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+    DMPlexFunctionSharedPtr func) {
+  this->project_initialise(func);
+  this->project_contribute(particle_sub_group, sym, func);
+  this->project_finalise(func);
+}
+
+void DMPlexProjectEvaluateDG::project_initialise(DMPlexFunctionSharedPtr func) {
+  func->fill(0.0);
+}
+
+void DMPlexProjectEvaluateDG::project_contribute(
+    ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+    DMPlexFunctionSharedPtr func) {
+  
+
+
+
+
+
+}
+void DMPlexProjectEvaluateDG::project_contribute(
+    ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+    DMPlexFunctionSharedPtr func) {
+
+  // TODO
+}
+
+void DMPlexProjectEvaluateDG::project_finalise(DMPlexFunctionSharedPtr func) {
+
+  // TODO
+}
+
 void DMPlexProjectEvaluateDG::evaluate(ParticleGroupSharedPtr particle_group,
                                        Sym<REAL> sym) {
   this->evaluate_inner(particle_group, sym);
@@ -123,6 +165,20 @@ void DMPlexProjectEvaluateDG::evaluate(ParticleGroupSharedPtr particle_group,
 void DMPlexProjectEvaluateDG::evaluate(
     ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym) {
   this->evaluate_inner(particle_sub_group, sym);
+}
+
+void DMPlexProjectEvaluateDG::evaluate(ParticleGroupSharedPtr particle_group,
+                                       Sym<REAL> sym,
+                                       DMPlexFunctionSharedPtr func) {
+
+  // TODO
+}
+
+void DMPlexProjectEvaluateDG::evaluate(
+    ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+    DMPlexFunctionSharedPtr func) {
+
+  // TODO
 }
 
 void DMPlexProjectEvaluateDG::get_dofs(const int ncomp,

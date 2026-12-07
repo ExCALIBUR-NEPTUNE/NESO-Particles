@@ -68,6 +68,46 @@ protected:
     }
   }
 
+  inline void check_ncomp(
+    const int ncomp,
+    const DMPlexFunctionSharedPtr func
+  ){
+    const int cell_count = this->mesh->get_cell_count();
+    const int required_num_dofs = ncomp * cell_count;
+    NESOASSERT(required_num_dofs <= func->local_dof_count,
+               "DMPlexFunction has too few DOFs.");
+  }
+
+
+  template <typename T>
+  inline void project_inner_direct(std::shared_ptr<T> particle_sub_group,
+                            Sym<REAL> sym, DMPlexFunctionSharedPtr func) {
+    auto particle_group = get_particle_group(particle_sub_group);
+    auto dat = particle_group->get_dat(sym);
+    const int ncomp = dat->ncomp;
+
+    TODO
+    // DG0 projection onto the CellDatConst
+    particle_loop(
+        "DMPlexProjectEvaluateDG::project_inner_direct", particle_sub_group,
+        [=](auto SRC, auto DST, auto VOLS) {
+          const REAL iv = VOLS.at(0, 0);
+          for (int cx = 0; cx < ncomp; cx++) {
+            DST.combine(cx, 0, SRC.at(cx) * iv);
+          }
+        },
+        Access::read(sym),
+        Access::reduce(this->cdc_project, Kernel::plus<REAL>()),
+        Access::read(this->cdc_volumes))
+        ->execute();
+
+    this->check_ncomp(ncomp, func);
+    REAL * k_dofs = func->get_dofs_device_pointer();
+
+    TODO
+    
+  }
+
   template <typename T>
   inline void evaluate_inner(std::shared_ptr<T> particle_sub_group,
                              Sym<REAL> sym) {
@@ -175,6 +215,71 @@ public:
                        Sym<REAL> sym) override;
 
   /**
+   * Projects values from particle data onto the values in the
+   * DMPlexFunction.
+   *
+   * @param particle_group ParticleGroup of particles containing data to deposit
+   * onto the grid.
+   * @param sym Sym objects which indices which particle data to deposit.
+   * @param function Output DMPlex function.
+   */
+  virtual void project(ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+                       DMPlexFunctionSharedPtr func) override;
+
+  /**
+   * Projects values from particle data onto the values in the
+   * DMPlexFunction.
+   *
+   * @param particle_sub_group ParticleGroup of particles containing data to
+   * deposit onto the grid.
+   * @param sym Sym objects which indices which particle data to deposit.
+   * @param function Output DMPlex function.
+   */
+  virtual void project(ParticleSubGroupSharedPtr particle_sub_group,
+                       Sym<REAL> sym, DMPlexFunctionSharedPtr func) override;
+
+  /**
+   * Zero the DOFs of a function.
+   *
+   * @param func DMPlexFunction to zero the DOFs for.
+   */
+  virtual void project_initialise(DMPlexFunctionSharedPtr func) override;
+
+  /**
+   * Adds values from particle data onto the values in the
+   * DMPlexFunction.
+   *
+   * @param particle_group ParticleGroup of particles containing data to deposit
+   * onto the grid.
+   * @param sym Sym objects which indices which particle data to deposit.
+   * @param function Output DMPlex function.
+   */
+  virtual void project_contribute(ParticleGroupSharedPtr particle_group,
+                                  Sym<REAL> sym,
+                                  DMPlexFunctionSharedPtr func) override;
+
+  /**
+   * Adds values from particle data onto the values in the
+   * DMPlexFunction.
+   *
+   * @param particle_sub_group ParticleGroup of particles containing data to
+   * deposit onto the grid.
+   * @param sym Sym objects which indices which particle data to deposit.
+   * @param function Output DMPlex function.
+   */
+  virtual void project_contribute(ParticleSubGroupSharedPtr particle_sub_group,
+                                  Sym<REAL> sym,
+                                  DMPlexFunctionSharedPtr func) override;
+
+  /**
+   * Create the function after all contributions from particles have been added,
+   * e.g. perform mass matrix solve.
+   *
+   * @param func DMPlexFunction to zero the DOFs for.
+   */
+  virtual void project_finalise(DMPlexFunctionSharedPtr func) override;
+
+  /**
    * If the output sym has ncomp components then this method evaluates the
    * function defined in the point properties given by
    * QuadraturePointMapper::get_sym(ncomp) at the location of each particle.
@@ -197,6 +302,30 @@ public:
    */
   virtual void evaluate(ParticleSubGroupSharedPtr particle_sub_group,
                         Sym<REAL> sym) override;
+
+  /**
+   * If the output sym has ncomp components then this method evaluates the
+   * function provided (with ncomp dimensions).
+   *
+   * @param particle_group Set of particles to evaluate the function
+   * at.
+   * @param sym Output particle property on which to place evaluations.
+   * @param func Input function to evaluate at particle positions.
+   */
+  virtual void evaluate(ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+                        DMPlexFunctionSharedPtr func) override;
+
+  /**
+   * If the output sym has ncomp components then this method evaluates the
+   * function provided (with ncomp dimensions).
+   *
+   * @param particle_sub_group Set of particles to evaluate the function
+   * at.
+   * @param sym Output particle property on which to place evaluations.
+   * @param func Input function to evaluate at particle positions.
+   */
+  virtual void evaluate(ParticleSubGroupSharedPtr particle_sub_group,
+                        Sym<REAL> sym, DMPlexFunctionSharedPtr func) override;
 
   /**
    * Get the DOFs for all cells and all components from the last project or

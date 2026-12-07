@@ -116,6 +116,45 @@ void DMPlexProjectEvaluateBarycentric::project(
   this->project_inner(particle_sub_group, sym);
 }
 
+void DMPlexProjectEvaluateBarycentric::project(
+    ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+    DMPlexFunctionSharedPtr func) {
+  this->project_initialise(func);
+  this->project_contribute(particle_group, sym, func);
+  this->project_finalise(func);
+}
+
+void DMPlexProjectEvaluateBarycentric::project(
+    ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+    DMPlexFunctionSharedPtr func) {
+  this->project_initialise(func);
+  this->project_contribute(particle_sub_group, sym, func);
+  this->project_finalise(func);
+}
+
+void DMPlexProjectEvaluateBarycentric::project_initialise(
+    DMPlexFunctionSharedPtr func) {
+  func->fill(0.0);
+}
+
+void DMPlexProjectEvaluateBarycentric::project_contribute(
+    ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+    DMPlexFunctionSharedPtr func) {
+  // TODO
+}
+void DMPlexProjectEvaluateBarycentric::project_contribute(
+    ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+    DMPlexFunctionSharedPtr func) {
+
+  // TODO
+}
+
+void DMPlexProjectEvaluateBarycentric::project_finalise(
+    DMPlexFunctionSharedPtr func) {
+
+  // TODO
+}
+
 void DMPlexProjectEvaluateBarycentric::evaluate(
     ParticleGroupSharedPtr particle_group, Sym<REAL> sym) {
   this->evaluate_inner(particle_group, sym);
@@ -124,6 +163,20 @@ void DMPlexProjectEvaluateBarycentric::evaluate(
 void DMPlexProjectEvaluateBarycentric::evaluate(
     ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym) {
   this->evaluate_inner(particle_sub_group, sym);
+}
+
+void DMPlexProjectEvaluateBarycentric::evaluate(
+    ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+    DMPlexFunctionSharedPtr func) {
+
+  // TODO
+}
+
+void DMPlexProjectEvaluateBarycentric::evaluate(
+    ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+    DMPlexFunctionSharedPtr func) {
+
+  // TODO
 }
 
 } // namespace NESO::Particles::PetscInterface
