@@ -13,6 +13,8 @@ namespace NESO::Particles::PetscInterface {
 
 /**
  * SubMeshInterface for DMPlex meshes.
+ *
+ * @ingroup external_interfaces_petsc_dmplex_mesh_interface
  */
 class DMPlexSubMeshInterface : public SubMeshInterface {
 protected:
@@ -27,6 +29,27 @@ protected:
         c != nullptr,
         "Bad pointer cast. Is the passed function actually a DMPlexFunction?");
     return c;
+  }
+
+  std::map<SubMesh, int> map_sub_mesh_to_dimension;
+
+  inline bool is_valid(const SubMesh &sub_mesh) {
+    NESOASSERT(this->map_sub_mesh_to_dimension.count(sub_mesh),
+               "Unknown SubMesh.");
+    return true;
+  }
+
+  inline bool is_boundary(const SubMesh &sub_mesh) {
+    this->is_valid(sub_mesh);
+    return this->map_sub_mesh_to_dimension[sub_mesh] == this->ndim - 1;
+  }
+
+  inline bool is_boundary(const FunctionSpace &function_space) {
+    return this->is_boundary(function_space.sub_mesh);
+  }
+
+  inline bool is_boundary(const FunctionSharedPtr &func) {
+    return this->is_boundary(func->function_space);
   }
 
 public:
@@ -66,12 +89,14 @@ public:
     SubMesh interior_sub_mesh;
     interior_sub_mesh.label = 0;
     this->map_dimension_to_sub_meshes[this->ndim][0] = interior_sub_mesh;
+    this->map_sub_mesh_to_dimension[interior_sub_mesh] = this->ndim;
 
     for (auto &bx : boundary_groups) {
       SubMesh boundary_sub_mesh;
       boundary_sub_mesh.label = bx.first;
       this->map_dimension_to_sub_meshes[this->ndim - 1][bx.first] =
           boundary_sub_mesh;
+      this->map_sub_mesh_to_dimension[boundary_sub_mesh] = this->ndim - 1;
     }
   }
 
@@ -143,8 +168,12 @@ public:
   }
 
   virtual void function_project_initialise(FunctionSharedPtr func) override {
-    return this->boundary_interaction_common->function_project_initialise(
-        this->cast(func));
+    if (this->is_boundary(func)) {
+      return this->boundary_interaction_common->function_project_initialise(
+          this->cast(func));
+    } else {
+      // TODO PROJECT VOLUME
+    }
   }
 
   virtual void
@@ -152,27 +181,81 @@ public:
                               Sym<REAL> sym, const int component,
                               const bool is_ephemeral,
                               FunctionSharedPtr func) override {
-    return this->boundary_interaction_common->function_project_contribute(
-        particle_sub_group, sym, component, is_ephemeral, this->cast(func));
+    if (this->is_boundary(func)) {
+      return this->boundary_interaction_common->function_project_contribute(
+          particle_sub_group, sym, component, is_ephemeral, this->cast(func));
+    } else {
+      // TODO PROJECT VOLUME
+    }
   }
 
   virtual void function_project_contribute(
       ParticleGroupSharedPtr particle_group, Sym<REAL> sym, const int component,
-      const bool is_ephemeral, FunctionSharedPtr func) override {}
+      const bool is_ephemeral, FunctionSharedPtr func) override {
+    // TODO VOLUME project
+    if (this->is_boundary(func)) {
+      NESOASSERT(false, "Cannot project a ParticleGroup onto a boundary.");
+    } else {
+      // TODO PROJECT VOLUME
+    }
+  }
 
-  virtual void function_project_finalise(FunctionSharedPtr func) override {}
+  virtual void function_project_finalise(FunctionSharedPtr func) override {
+    if (this->is_boundary(func)) {
+      this->boundary_interaction_common->function_project_finalise(
+          this->cast(func));
+    } else {
+      // TODO PROJECT VOLUME
+    }
+  }
 
   virtual void function_evaluate(ParticleSubGroupSharedPtr particle_sub_group,
                                  Sym<REAL> sym, const int component,
                                  const bool is_ephemeral,
-                                 FunctionSharedPtr func) override {}
+                                 FunctionSharedPtr func) override {
+
+    if (this->is_boundary(func)) {
+      this->boundary_interaction_common->function_evaluate(
+          particle_sub_group, sym, component, is_ephemeral, this->cast(func));
+    } else {
+      // TODO PROJECT VOLUME
+    }
+  }
 
   virtual void function_evaluate(ParticleGroupSharedPtr particle_group,
                                  Sym<REAL> sym, const int component,
                                  const bool is_ephemeral,
-                                 FunctionSharedPtr func) override {}
+                                 FunctionSharedPtr func) override {
+    if (this->is_boundary(func)) {
+      NESOASSERT(false, "Cannot project a ParticleGroup onto a boundary.");
+    } else {
+      // TODO PROJECT VOLUME
+    }
+  }
 
-  virtual void free() override { this->boundary_interaction_common->free(); }
+  virtual void free() override {
+    if (this->boundary_interaction_common != nullptr) {
+      this->boundary_interaction_common->free();
+    }
+  }
+
+  /**
+   * Create a function on a function space.
+   *
+   * @param function_space Function space to create function on.
+   */
+  inline FunctionSharedPtr create_function(FunctionSpace &function_space) {
+    if (this->is_boundary(function_space)) {
+      auto p = this->boundary_interaction_common->create_function(
+          function_space.sub_mesh.label, function_space.name,
+          function_space.order);
+      return std::dynamic_pointer_cast<Function>(p);
+    }
+    {
+      // TODO PROJECT VOLUME
+      return nullptr;
+    }
+  }
 };
 
 } // namespace NESO::Particles::PetscInterface

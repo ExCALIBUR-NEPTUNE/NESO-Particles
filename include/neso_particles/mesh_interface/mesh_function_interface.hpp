@@ -90,7 +90,9 @@ protected:
   std::weak_ptr<SubMeshInterfaceContext> context;
 
 public:
-  virtual ~Function();
+  virtual ~Function() = default;
+  Function() = default;
+
   /// The function space for this function.
   FunctionSpace function_space;
 };

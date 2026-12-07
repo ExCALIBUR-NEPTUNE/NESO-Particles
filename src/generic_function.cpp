@@ -70,7 +70,7 @@ GenericFunction::GenericFunction(SYCLTargetSharedPtr sycl_target,
                                  const std::string function_space,
                                  const int polynomial_order,
                                  const int mesh_group)
-    : sycl_target(sycl_target), ndim(ndim), cell_count(cell_count),
+    : Function(), sycl_target(sycl_target), ndim(ndim), cell_count(cell_count),
       function_space(function_space), polynomial_order(polynomial_order),
       mesh_group(mesh_group) {
   const int ndof_per_cell = std::pow(polynomial_order + 1, ndim);

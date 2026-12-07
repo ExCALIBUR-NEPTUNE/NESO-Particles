@@ -717,6 +717,99 @@ TEST(PETSc, dmplex_project_barycentric_coeffs) {
   PETSCCHK(PetscFinalize());
 }
 
+TEST(PETSc, dmplex_project_barycentric_no_qpe) {
+
+  std::filesystem::path gmsh_filepath;
+  GET_TEST_RESOURCE(gmsh_filepath, "gmsh/reference_all_types_square_0.2.msh");
+
+  PETSCCHK(PetscInitializeNoArguments());
+  DM dm;
+  PETSCCHK(DMPlexCreateGmshFromFile(MPI_COMM_WORLD,
+                                    gmsh_filepath.generic_string().c_str(),
+                                    (PetscBool)1, &dm));
+  PetscInterface::generic_distribute(&dm);
+
+  auto mesh =
+      std::make_shared<PetscInterface::DMPlexInterface>(dm, 0, MPI_COMM_WORLD);
+  const int ndim = mesh->get_ndim();
+  auto sycl_target =
+      std::make_shared<SYCLTarget>(GPU_SELECTOR, mesh->get_comm());
+  auto mapper =
+      std::make_shared<PetscInterface::DMPlexLocalMapper>(sycl_target, mesh);
+  auto domain = std::make_shared<Domain>(mesh, mapper);
+
+  auto qpm =
+      PetscInterface::make_quadrature_point_mapper_vertex(sycl_target, domain);
+
+  ParticleSpec particle_spec{ParticleProp(Sym<REAL>("P"), ndim, true),
+                             ParticleProp(Sym<REAL>("Q2"), 2),
+                             ParticleProp(Sym<REAL>("E2_0"), 2),
+                             ParticleProp(Sym<REAL>("E2_1"), 2),
+                             ParticleProp(Sym<INT>("CELL_ID"), 1, true)};
+  auto A = std::make_shared<ParticleGroup>(domain, particle_spec, sycl_target);
+
+  std::vector<std::vector<double>> positions;
+  std::vector<int> cells;
+  const int npart_per_cell = 17;
+  PetscInterface::uniform_within_dmplex_cells(mesh, npart_per_cell, positions,
+                                              cells);
+  const int N = cells.size();
+  ParticleSet initial_distribution(N, particle_spec);
+
+  std::mt19937 rng_state(52234234 + sycl_target->comm_pair.rank_parent);
+  std::normal_distribution<REAL> rng_dist(0, 1.0);
+  for (int px = 0; px < N; px++) {
+    for (int dimx = 0; dimx < ndim; dimx++) {
+      initial_distribution[Sym<REAL>("P")][px][dimx] =
+          positions.at(dimx).at(px);
+    }
+    initial_distribution[Sym<INT>("CELL_ID")][px][0] = cells.at(px);
+    initial_distribution[Sym<REAL>("Q2")][px][0] = rng_dist(rng_state);
+    initial_distribution[Sym<REAL>("Q2")][px][1] = 20.0 + rng_dist(rng_state);
+  }
+  A->add_particles_local(initial_distribution);
+
+  auto dpe0 =
+      std::make_shared<PetscInterface::DMPlexProjectEvaluateBarycentric>(
+          qpm, "Barycentric", 1, true);
+
+  auto dpe1 =
+      std::make_shared<PetscInterface::DMPlexProjectEvaluateBarycentric>(
+          mesh, sycl_target, "Barycentric", 1);
+
+  dpe0->project(A, Sym<REAL>("Q2"));
+  dpe1->project(A, Sym<REAL>("Q2"));
+
+  dpe0->evaluate(A, Sym<REAL>("E2_0"));
+  dpe1->evaluate(A, Sym<REAL>("E2_1"));
+
+  ErrorPropagate ep(sycl_target);
+  auto k_ep = ep.device_ptr();
+
+  particle_loop(
+      A,
+      [=](auto E0, auto E1) {
+        for (int dx = 0; dx < 2; dx++) {
+          const REAL correct = E0.at(dx);
+          const REAL to_test = E1.at(dx);
+          const REAL err = relative_error(correct, to_test);
+          const bool condition = err < 1.0e-10;
+          NESO_KERNEL_ASSERT(condition, k_ep);
+        }
+      },
+      Access::read(Sym<REAL>("E2_0")), Access::read(Sym<REAL>("E2_1")))
+      ->execute();
+
+  ASSERT_FALSE(ep.get_flag());
+
+  A->free();
+  qpm->free();
+  sycl_target->free();
+  mesh->free();
+  PETSCCHK(DMDestroy(&dm));
+  PETSCCHK(PetscFinalize());
+}
+
 TEST(PETSc, dmplex_project_simple_dg0) {
   std::filesystem::path gmsh_filepath;
   GET_TEST_RESOURCE(gmsh_filepath, "gmsh/reference_all_types_square_0.2.msh");

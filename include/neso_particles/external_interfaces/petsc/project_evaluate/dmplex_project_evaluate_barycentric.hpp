@@ -23,20 +23,58 @@ protected:
   std::shared_ptr<CellDatConst<REAL>> cdc_matrices;
   DMPlexInterfaceSharedPtr mesh;
   int ncomp_active{0};
+  int cell_count;
+  SYCLTargetSharedPtr sycl_target;
 
-  inline void check_setup() {
-    NESOASSERT(this->qpm->points_added(),
-               "QuadraturePointMapper needs points adding to it.");
-  }
-  inline void check_ncomp(const int ncomp) {
-    if (this->cdc_project->nrow < ncomp) {
-      const int cell_count = this->qpm->domain->mesh->get_cell_count();
-      this->cdc_project = std::make_shared<CellDatConst<REAL>>(
-          this->qpm->sycl_target, cell_count, ncomp, 4);
+  inline void setup_cell_dat_consts(const bool testing) {
+    this->cdc_project = std::make_shared<CellDatConst<REAL>>(
+        this->sycl_target, this->cell_count, 1, 4);
+    this->cdc_num_vertices = std::make_shared<CellDatConst<int>>(
+        this->sycl_target, this->cell_count, 1, 1);
+    this->cdc_vertices = std::make_shared<CellDatConst<REAL>>(
+        this->sycl_target, this->cell_count, 4, 2);
+    this->cdc_matrices = nullptr;
+
+    // For each cell record the verticies.
+    std::vector<std::vector<REAL>> vertices;
+    for (int cx = 0; cx < this->cell_count; cx++) {
+      this->mesh->dmh->get_cell_vertices(cx, vertices);
+      const int num_verts = vertices.size();
+      NESOASSERT(testing || ((2 < num_verts) && (num_verts < 5)),
+                 "Unexpected number of vertices (expected 3 or 4).");
+      this->cdc_num_vertices->set_value(cx, 0, 0, num_verts);
+      for (int vx = 0; vx < num_verts; vx++) {
+        for (int dx = 0; dx < 2; dx++) {
+          this->cdc_vertices->set_value(cx, vx, dx, vertices.at(vx).at(dx));
+        }
+      }
+    }
+    this->cdc_volumes = std::make_shared<CellDatConst<REAL>>(
+        this->sycl_target, this->cell_count, 1, 1);
+
+    // For each cell record the volume.
+    for (int cx = 0; cx < this->cell_count; cx++) {
+      const auto volume = this->mesh->dmh->get_cell_volume(cx);
+      this->cdc_volumes->set_value(
+          cx, 0, 0, this->cdc_num_vertices->get_value(cx, 0, 0) / volume);
     }
   }
 
-  inline void setup_matrices() {
+  inline void check_setup() {
+    if (this->qpm != nullptr) {
+      NESOASSERT(this->qpm->points_added(),
+                 "QuadraturePointMapper needs points adding to it.");
+    }
+  }
+  inline void check_ncomp(const int ncomp) {
+    if (this->cdc_project->nrow < ncomp) {
+      const int cell_count = this->mesh->get_cell_count();
+      this->cdc_project = std::make_shared<CellDatConst<REAL>>(
+          this->sycl_target, cell_count, ncomp, 4);
+    }
+  }
+
+  inline void setup_matrices_qpm() {
     if (this->cdc_matrices == nullptr) {
       NESOASSERT(this->qpm->points_added(),
                  "Requires the QuadraturePointMapper to be fully setup.");
@@ -77,7 +115,7 @@ protected:
       this->compute_barycentric_coordinates(this->qpm->particle_group);
 
       this->cdc_matrices = std::make_shared<CellDatConst<REAL>>(
-          this->qpm->sycl_target, cell_count, 4, 4);
+          this->sycl_target, cell_count, 4, 4);
       // These bary centric values sum to 1 and are positive hence this is a
       // valid mask value.
       const REAL mask_value = -100.0;
@@ -186,57 +224,60 @@ protected:
     const int ncomp = dat->ncomp;
     this->check_ncomp(ncomp);
     this->ncomp_active = ncomp;
-    auto source_dat = this->qpm->get_sym(ncomp);
-    this->cdc_project->fill(0.0);
 
-    // Copy from the quadrature point values into the CellDatConst
-    particle_loop(
-        "DMPlexProjectEvaluateBarycentric::evaluate_0",
-        this->qpm->particle_group,
-        [=](auto NUM_VERTICES, auto MATRIX, auto SRC, auto DST, auto MASK) {
-          /*
-            Using the identity
+    if (this->qpm != nullptr) {
+      auto source_dat = this->qpm->get_sym(ncomp);
+      this->cdc_project->fill(0.0);
 
-            | m11 m12 m13 |  |u_1|   | m11 m12 m13 |  |u_1|
-            | m21 m22 m23 |  |u_2| = | m21 m22 m23 |  | 0 | +
-            | m31 m32 m33 |  |u_3|   | m31 m32 m33 |  | 0 |
+      // Copy from the quadrature point values into the CellDatConst
+      particle_loop(
+          "DMPlexProjectEvaluateBarycentric::evaluate_0",
+          this->qpm->particle_group,
+          [=](auto NUM_VERTICES, auto MATRIX, auto SRC, auto DST, auto MASK) {
+            /*
+              Using the identity
 
-                                     | m11 m12 m13 |  | 0 |
-                                     | m21 m22 m23 |  |u_2| +
-                                     | m31 m32 m33 |  | 0 |
+              | m11 m12 m13 |  |u_1|   | m11 m12 m13 |  |u_1|
+              | m21 m22 m23 |  |u_2| = | m21 m22 m23 |  | 0 | +
+              | m31 m32 m33 |  |u_3|   | m31 m32 m33 |  | 0 |
 
-                                     | m11 m12 m13 |  | 0 |
-                                     | m21 m22 m23 |  | 0 |
-                                     | m31 m32 m33 |  |u_3|
+                                       | m11 m12 m13 |  | 0 |
+                                       | m21 m22 m23 |  |u_2| +
+                                       | m31 m32 m33 |  | 0 |
 
-            quad_index is a row in the above matrix equation. Hence this kernel
-            is performing
+                                       | m11 m12 m13 |  | 0 |
+                                       | m21 m22 m23 |  | 0 |
+                                       | m31 m32 m33 |  |u_3|
 
-            | m11 m12 m13 |  | 0 |   |u_i m1i|
-            | m21 m22 m23 |  |u_i| = |u_i m2i|
-            | m31 m32 m33 |  | 0 |   |u_i m3i|
+              quad_index is a row in the above matrix equation. Hence this
+              kernel is performing
 
-            where i is quad_index. Hence the kernel scales the i^th column by
-            the contribution. Then atomically adding the values across all the
-            quad indices.
-           */
-          const auto num_vertices = NUM_VERTICES.at(0, 0);
-          const auto quad_index = MASK.at(3);
-          if ((-1 < quad_index) && (quad_index < num_vertices)) {
-            for (int vx = 0; vx < num_vertices; vx++) {
-              for (int cx = 0; cx < ncomp; cx++) {
-                const REAL value = SRC.at(cx);
-                const REAL weight = MATRIX.at(vx, quad_index) * value;
-                DST.combine(cx, vx, weight);
+              | m11 m12 m13 |  | 0 |   |u_i m1i|
+              | m21 m22 m23 |  |u_i| = |u_i m2i|
+              | m31 m32 m33 |  | 0 |   |u_i m3i|
+
+              where i is quad_index. Hence the kernel scales the i^th column by
+              the contribution. Then atomically adding the values across all the
+              quad indices.
+             */
+            const auto num_vertices = NUM_VERTICES.at(0, 0);
+            const auto quad_index = MASK.at(3);
+            if ((-1 < quad_index) && (quad_index < num_vertices)) {
+              for (int vx = 0; vx < num_vertices; vx++) {
+                for (int cx = 0; cx < ncomp; cx++) {
+                  const REAL value = SRC.at(cx);
+                  const REAL weight = MATRIX.at(vx, quad_index) * value;
+                  DST.combine(cx, vx, weight);
+                }
               }
             }
-          }
-        },
-        Access::read(this->cdc_num_vertices), Access::read(this->cdc_matrices),
-        Access::read(source_dat),
-        Access::reduce(this->cdc_project, Kernel::plus<REAL>()),
-        Access::read(Sym<INT>("ADDING_RANK_INDEX")))
-        ->execute();
+          },
+          Access::read(this->cdc_num_vertices),
+          Access::read(this->cdc_matrices), Access::read(source_dat),
+          Access::reduce(this->cdc_project, Kernel::plus<REAL>()),
+          Access::read(Sym<INT>("ADDING_RANK_INDEX")))
+          ->execute();
+    }
 
     // Copy from the CellDatConst to the output particle group
     particle_loop(
@@ -266,7 +307,6 @@ protected:
     this->check_ncomp(ncomp);
     this->ncomp_active = ncomp;
 
-    auto destination_dat = this->qpm->get_sym(ncomp);
     this->compute_barycentric_coordinates(particle_sub_group);
 
     // Barycentric interpolation onto the CellDatConst
@@ -292,28 +332,30 @@ protected:
         [](auto DOFS, auto INVERSE_VOL) { return DOFS * INVERSE_VOL; },
         this->cdc_project, this->cdc_volumes);
 
-    // Read the CellDatConst values onto the quadrature point values
-    particle_loop(
-        "DMPlexProjectEvaluateBarycentric::project_1",
-        this->qpm->particle_group,
-        [=](auto B, auto NUM_VERTICES, auto SRC, auto DST, auto MASK) {
-          const int num_vertices = NUM_VERTICES.at(0, 0);
-          const auto quad_index = MASK.at(3);
-          if ((-1 < quad_index) && (quad_index < num_vertices)) {
-            for (int cx = 0; cx < ncomp; cx++) {
-              REAL tmp_accumulation = 0.0;
-              for (int vx = 0; vx < num_vertices; vx++) {
-                tmp_accumulation += B.at(vx) * SRC.at(cx, vx);
+    if (this->qpm != nullptr) {
+      // Read the CellDatConst values onto the quadrature point values
+      particle_loop(
+          "DMPlexProjectEvaluateBarycentric::project_1",
+          this->qpm->particle_group,
+          [=](auto B, auto NUM_VERTICES, auto SRC, auto DST, auto MASK) {
+            const int num_vertices = NUM_VERTICES.at(0, 0);
+            const auto quad_index = MASK.at(3);
+            if ((-1 < quad_index) && (quad_index < num_vertices)) {
+              for (int cx = 0; cx < ncomp; cx++) {
+                REAL tmp_accumulation = 0.0;
+                for (int vx = 0; vx < num_vertices; vx++) {
+                  tmp_accumulation += B.at(vx) * SRC.at(cx, vx);
+                }
+                DST.at(cx) = tmp_accumulation;
               }
-              DST.at(cx) = tmp_accumulation;
             }
-          }
-        },
-        Access::read(sym_barycentric_coords),
-        Access::read(this->cdc_num_vertices), Access::read(this->cdc_project),
-        Access::write(destination_dat),
-        Access::read(Sym<INT>("ADDING_RANK_INDEX")))
-        ->execute();
+          },
+          Access::read(sym_barycentric_coords),
+          Access::read(this->cdc_num_vertices), Access::read(this->cdc_project),
+          Access::write(this->qpm->get_sym(ncomp)),
+          Access::read(Sym<INT>("ADDING_RANK_INDEX")))
+          ->execute();
+    }
   }
 
 public:
@@ -349,6 +391,19 @@ public:
       ExternalCommon::QuadraturePointMapperSharedPtr qpm,
       std::string function_space, int polynomial_order,
       const bool testing = false);
+
+  /**
+   * Create a DG1 project/evaluate instance.
+   *
+   * @param mesh DMPlexInterface mesh object to use as domain for functions.
+   * @param sycl_target Compute device that will be used.
+   * @param function_space Function space to use, should be "Barycentric".
+   * @param polynomial_order Polynomial order to use, should be 1.
+   */
+  DMPlexProjectEvaluateBarycentric(DMPlexInterfaceSharedPtr mesh,
+                                   SYCLTargetSharedPtr sycl_target,
+                                   std::string function_space,
+                                   int polynomial_order);
 
   /**
    * Projects values from particle data onto the values in the
