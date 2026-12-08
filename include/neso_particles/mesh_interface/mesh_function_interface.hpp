@@ -47,6 +47,7 @@ public:
   /// The index of the region within the mesh.
   int label;
 
+  ~SubMesh() = default;
   SubMesh() = default;
 
   /**
@@ -74,10 +75,32 @@ protected:
 public:
   /// The mesh region that the function space is defined on.
   SubMesh sub_mesh;
-  /// The name of the function space.
-  std::string name;
+  /// The label of the function space.
+  int label;
   /// The order, e.g. polynomial order, of the function space.
   int order;
+
+  ~FunctionSpace() = default;
+  FunctionSpace() = default;
+
+  /**
+   * @param sub_mesh SubMesh the FunctionSpace exists on.
+   * @param label Integer label of the FunctionSpace family.
+   * @param order Order of the function space.
+   */
+  FunctionSpace(const SubMesh sub_mesh, const int label, const int order)
+      : sub_mesh(sub_mesh), label(label), order(order) {}
+
+  bool operator<(const FunctionSpace &function_space) const {
+    return (this->sub_mesh < function_space.sub_mesh) &&
+           (this->label < function_space.label) &&
+           (this->order < function_space.order);
+  }
+  bool operator==(const FunctionSpace &function_space) const {
+    return (this->sub_mesh == function_space.sub_mesh) &&
+           (this->label == function_space.label) &&
+           (this->order == function_space.order);
+  }
 };
 
 /**
@@ -108,6 +131,28 @@ class SubMeshInterface {
 protected:
 public:
   virtual ~SubMeshInterface();
+
+  /**
+   * Get the FunctionSpace instance that correponds to the provided mesh and
+   * family name. This method exists to convert names of function spaces to
+   * integer labels.
+   *
+   * @param sub_mesh SubMesh on which the FunctionSpace is defined.
+   * @param name Name of function space.
+   * @param order Order, e.g. polynomial order, of the FunctionSpace.
+   * @returns FunctionSpace object.
+   */
+  virtual FunctionSpace get_function_space(const SubMesh &sub_mesh,
+                                           const std::string name,
+                                           const int order) = 0;
+
+  /**
+   * Get the FunctionSpace name that corresponds to a FunctionSpace label.
+   *
+   * @param label Input label to retrieve name for.
+   * @returns FunctionSpace name as string.
+   */
+  virtual std::string get_function_space_name(const int label) = 0;
 
   /**
    * This method should be called with a collection of particles prior to

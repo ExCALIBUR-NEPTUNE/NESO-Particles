@@ -137,14 +137,7 @@ void DMPlexProjectEvaluateDG::project_initialise(DMPlexFunctionSharedPtr func) {
 
 void DMPlexProjectEvaluateDG::project_contribute(
     ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
-    DMPlexFunctionSharedPtr func) {
-  
-
-
-
-
-
-}
+    DMPlexFunctionSharedPtr func) {}
 void DMPlexProjectEvaluateDG::project_contribute(
     ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
     DMPlexFunctionSharedPtr func) {

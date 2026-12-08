@@ -68,25 +68,22 @@ protected:
     }
   }
 
-  inline void check_ncomp(
-    const int ncomp,
-    const DMPlexFunctionSharedPtr func
-  ){
+  inline void check_ncomp(const int ncomp, const DMPlexFunctionSharedPtr func) {
     const int cell_count = this->mesh->get_cell_count();
     const int required_num_dofs = ncomp * cell_count;
     NESOASSERT(required_num_dofs <= func->local_dof_count,
                "DMPlexFunction has too few DOFs.");
   }
 
-
   template <typename T>
   inline void project_inner_direct(std::shared_ptr<T> particle_sub_group,
-                            Sym<REAL> sym, DMPlexFunctionSharedPtr func) {
+                                   Sym<REAL> sym,
+                                   DMPlexFunctionSharedPtr func) {
     auto particle_group = get_particle_group(particle_sub_group);
     auto dat = particle_group->get_dat(sym);
     const int ncomp = dat->ncomp;
 
-    TODO
+    nprint("TODO");
     // DG0 projection onto the CellDatConst
     particle_loop(
         "DMPlexProjectEvaluateDG::project_inner_direct", particle_sub_group,
@@ -102,10 +99,9 @@ protected:
         ->execute();
 
     this->check_ncomp(ncomp, func);
-    REAL * k_dofs = func->get_dofs_device_pointer();
+    REAL *k_dofs = func->get_dofs_device_pointer();
 
-    TODO
-    
+    nprint("TODO");
   }
 
   template <typename T>

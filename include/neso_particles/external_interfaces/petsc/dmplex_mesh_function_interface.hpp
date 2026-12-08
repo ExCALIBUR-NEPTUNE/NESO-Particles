@@ -5,6 +5,9 @@
 #include "boundary_interaction/boundary_interaction_2d.hpp"
 #include "boundary_interaction/boundary_interaction_3d.hpp"
 #include "project_evaluate/dmplex_function.hpp"
+#include "project_evaluate/dmplex_project_evaluate_barycentric.hpp"
+#include "project_evaluate/dmplex_project_evaluate_base.hpp"
+#include "project_evaluate/dmplex_project_evaluate_dg.hpp"
 
 #include <map>
 #include <memory>
@@ -18,10 +21,23 @@ namespace NESO::Particles::PetscInterface {
  */
 class DMPlexSubMeshInterface : public SubMeshInterface {
 protected:
+  DMPlexInterfaceSharedPtr mesh;
+  SYCLTargetSharedPtr sycl_target;
   std::shared_ptr<BoundaryInteraction2D> boundary_interaction_2d;
   std::shared_ptr<BoundaryInteraction3D> boundary_interaction_3d;
   BoundaryInteractionCommon *boundary_interaction_common;
   int ndim;
+  std::map<SubMesh, int> map_sub_mesh_to_dimension;
+
+  std::map<std::string, int> map_function_space_to_label = {{"DG", 1},
+                                                            {"Barycentric", 2}};
+  std::map<int, std::string> map_label_to_function_space = {
+      {1, "DG"},
+      {2, "Barycentric"},
+  };
+
+  std::map<FunctionSpace, std::shared_ptr<DMPlexProjectEvaluateBase>>
+      map_function_space_to_impl;
 
   inline DMPlexFunctionSharedPtr cast(FunctionSharedPtr ptr) {
     DMPlexFunctionSharedPtr c = std::dynamic_pointer_cast<DMPlexFunction>(ptr);
@@ -31,11 +47,34 @@ protected:
     return c;
   }
 
-  std::map<SubMesh, int> map_sub_mesh_to_dimension;
-
   inline bool is_valid(const SubMesh &sub_mesh) {
     NESOASSERT(this->map_sub_mesh_to_dimension.count(sub_mesh),
                "Unknown SubMesh.");
+    return true;
+  }
+
+  inline bool is_valid(const FunctionSpace &function_space) {
+    NESOASSERT(this->map_label_to_function_space.count(function_space.label),
+               "Unknown FunctionSpace.");
+    this->is_valid_function_space_label(function_space.label);
+    return true;
+  }
+
+  inline bool is_valid_function_space_name(const std::string name) {
+    NESOASSERT(this->map_function_space_to_label.count(name),
+               "Unknown FunctionSpace name: " + name);
+    return true;
+  }
+
+  inline bool is_valid_function_space_label(const int label) {
+    NESOASSERT(this->map_label_to_function_space.count(label),
+               "Unknown FunctionSpace label:" + std::to_string(label));
+    return true;
+  }
+
+  inline bool is_valid_backend_exists(const FunctionSpace &function_space) {
+    NESOASSERT(this->map_function_space_to_impl.count(function_space),
+               "No backend exists for the passed function.");
     return true;
   }
 
@@ -50,6 +89,31 @@ protected:
 
   inline bool is_boundary(const FunctionSharedPtr &func) {
     return this->is_boundary(func->function_space);
+  }
+
+  inline void
+  create_function_space_backend(const FunctionSpace &function_space) {
+    if (!this->map_function_space_to_impl.count(function_space)) {
+
+      const std::string name =
+          this->get_function_space_name(function_space.label);
+      this->is_valid_function_space_name(name);
+
+      std::shared_ptr<DMPlexProjectEvaluateBase> p = nullptr;
+
+      if (name == "DG") {
+        p = std::make_shared<DMPlexProjectEvaluateDG>(
+            this->mesh, this->sycl_target, name, function_space.order);
+      } else if (name == "Barycentric") {
+        p = std::make_shared<DMPlexProjectEvaluateBarycentric>(
+            this->mesh, this->sycl_target, name, function_space.order);
+      } else {
+        NESOASSERT(false, "Error not implemented.");
+      }
+
+      NESOASSERT(p != nullptr, "Failure to create implementation.");
+      this->map_function_space_to_impl[function_space] = p;
+    }
   }
 
 public:
@@ -67,6 +131,8 @@ public:
       const REAL tol = 0.0,
       std::optional<Sym<REAL>> previous_position_sym = std::nullopt) {
 
+    this->mesh = mesh;
+    this->sycl_target = sycl_target;
     this->ndim = mesh->get_ndim();
     NESOASSERT((ndim == 2) || (ndim == 3), "Unknown number of dimensions.");
 
@@ -100,6 +166,20 @@ public:
     }
   }
 
+  virtual FunctionSpace get_function_space(const SubMesh &sub_mesh,
+                                           const std::string name,
+                                           const int order) override {
+
+    this->is_valid(sub_mesh);
+    this->is_valid_function_space_name(name);
+    return {sub_mesh, this->map_function_space_to_label.at(name), order};
+  }
+
+  virtual std::string get_function_space_name(const int label) override {
+    this->is_valid_function_space_label(label);
+    return this->map_label_to_function_space.at(label);
+  }
+
   virtual void
   pre_integration(std::shared_ptr<ParticleGroup> particles) override {
     return this->boundary_interaction_common->pre_integration(particles);
@@ -130,11 +210,6 @@ public:
   [[nodiscard]] virtual std::map<SubMesh, ParticleSubGroupSharedPtr>
   post_integration(std::shared_ptr<ParticleSubGroup> particles) override {
     return this->post_integration_inner(particles);
-  }
-
-  virtual FunctionSharedPtr
-  create_function(const FunctionSpace &function_space) override {
-    return nullptr;
   }
 
 protected:
@@ -244,15 +319,21 @@ public:
    *
    * @param function_space Function space to create function on.
    */
-  inline FunctionSharedPtr create_function(FunctionSpace &function_space) {
+  virtual FunctionSharedPtr
+  create_function(const FunctionSpace &function_space) override {
+    this->is_valid(function_space);
     if (this->is_boundary(function_space)) {
       auto p = this->boundary_interaction_common->create_function(
-          function_space.sub_mesh.label, function_space.name,
+          function_space.sub_mesh.label,
+          this->get_function_space_name(function_space.label),
           function_space.order);
       return std::dynamic_pointer_cast<Function>(p);
-    }
-    {
+    } else {
+
+      this->create_function_space_backend(function_space);
+
       // TODO PROJECT VOLUME
+
       return nullptr;
     }
   }
