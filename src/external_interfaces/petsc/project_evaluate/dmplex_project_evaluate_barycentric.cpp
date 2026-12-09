@@ -106,6 +106,13 @@ DMPlexProjectEvaluateBarycentric::DMPlexProjectEvaluateBarycentric(
   this->setup_cell_dat_consts(false);
 }
 
+DMPlexFunctionSharedPtr DMPlexProjectEvaluateBarycentric::create_function() {
+
+  return std::make_shared<DMPlexFunction>(
+      this->mesh, this->sycl_target, this->mesh->get_ndim(),
+      this->mesh->get_cell_count(), "Barycentric", this->polynomial_order, 0);
+}
+
 void DMPlexProjectEvaluateBarycentric::project(
     ParticleGroupSharedPtr particle_group, Sym<REAL> sym) {
   this->project_inner(particle_group, sym);
@@ -140,19 +147,32 @@ void DMPlexProjectEvaluateBarycentric::project_initialise(
 void DMPlexProjectEvaluateBarycentric::project_contribute(
     ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
     DMPlexFunctionSharedPtr func) {
-  // TODO
+
+  // TODO CHECK NUM DOFS
+  REAL *RESTRICT k_dofs = func->get_dofs_device_pointer();
+  this->project_contribute_inner(particle_group, sym, k_dofs);
 }
+
 void DMPlexProjectEvaluateBarycentric::project_contribute(
     ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
     DMPlexFunctionSharedPtr func) {
 
-  // TODO
+  // TODO CHECK NUM DOFS
+  REAL *RESTRICT k_dofs = func->get_dofs_device_pointer();
+  this->project_contribute_inner(particle_sub_group, sym, k_dofs);
 }
 
 void DMPlexProjectEvaluateBarycentric::project_finalise(
     DMPlexFunctionSharedPtr func) {
 
-  // TODO
+  const REAL *RESTRICT k_inverse_volumes = this->cdc_volumes->device_ptr();
+  REAL *RESTRICT k_dofs = func->get_dofs_device_pointer();
+
+  this->sycl_target->queue
+      .parallel_for(
+          sycl::range<1>(this->cell_count),
+          [=](sycl::id<1> idx) { k_dofs[idx] *= k_inverse_volumes[idx]; })
+      .wait_and_throw();
 }
 
 void DMPlexProjectEvaluateBarycentric::evaluate(
@@ -169,6 +189,7 @@ void DMPlexProjectEvaluateBarycentric::evaluate(
     ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
     DMPlexFunctionSharedPtr func) {
 
+  // TODO CHECK NUM DOFS
   // TODO
 }
 
@@ -176,6 +197,7 @@ void DMPlexProjectEvaluateBarycentric::evaluate(
     ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
     DMPlexFunctionSharedPtr func) {
 
+  // TODO CHECK NUM DOFS
   // TODO
 }
 

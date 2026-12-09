@@ -18,6 +18,13 @@ class DMPlexProjectEvaluateBase {
 protected:
 public:
   /**
+   * Create a new DMPlexFunction object.
+   *
+   * @returns New function object.
+   */
+  virtual DMPlexFunctionSharedPtr create_function() = 0;
+
+  /**
    * Projects values from particle data onto the values in the
    * QuadraturePointMapper.
    *

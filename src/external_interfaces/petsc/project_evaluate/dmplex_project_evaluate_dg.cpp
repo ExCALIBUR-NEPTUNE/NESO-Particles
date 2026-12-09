@@ -105,6 +105,13 @@ DMPlexProjectEvaluateDG::DMPlexProjectEvaluateDG(
   }
 }
 
+DMPlexFunctionSharedPtr DMPlexProjectEvaluateDG::create_function() {
+
+  return std::make_shared<DMPlexFunction>(
+      this->mesh, this->sycl_target, this->mesh->get_ndim(),
+      this->mesh->get_cell_count(), "DG", this->polynomial_order, 0);
+}
+
 void DMPlexProjectEvaluateDG::project(ParticleGroupSharedPtr particle_group,
                                       Sym<REAL> sym) {
   this->project_inner(particle_group, sym);

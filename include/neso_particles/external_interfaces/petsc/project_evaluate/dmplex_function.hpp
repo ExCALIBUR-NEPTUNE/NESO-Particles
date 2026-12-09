@@ -19,6 +19,16 @@ class DMPlexFunction : public GenericFunction {
 protected:
   std::vector<VTK::UnstructuredCell> vtk_data;
 
+public:
+  DMPlexFunction() = default;
+  virtual ~DMPlexFunction() = default;
+
+  // The mesh the function is defined on.
+  DMPlexInterfaceSharedPtr mesh;
+
+  // The local point indices of the cells.
+  std::vector<INT> cells_local;
+
   /**
    * Create a function on a mesh.
    *
@@ -35,16 +45,6 @@ protected:
                  const int ndim, const int cell_count,
                  const std::string function_space, const int polynomial_order,
                  const int boundary_group);
-
-public:
-  DMPlexFunction() = default;
-  virtual ~DMPlexFunction() = default;
-
-  // The mesh the function is defined on.
-  DMPlexInterfaceSharedPtr mesh;
-
-  // The local point indices of the cells.
-  std::vector<INT> cells_local;
 
   /**
    * Create a function on a mesh on the passed entities.

@@ -185,6 +185,13 @@ public:
                           std::string function_space, int polynomial_order);
 
   /**
+   * Create a new DMPlexFunction object.
+   *
+   * @returns New function object.
+   */
+  virtual DMPlexFunctionSharedPtr create_function() override;
+
+  /**
    * Projects values from particle data onto the values in the
    * QuadraturePointMapper.
    *

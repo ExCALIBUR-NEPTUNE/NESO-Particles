@@ -25,6 +25,7 @@ protected:
   int ncomp_active{0};
   int cell_count;
   SYCLTargetSharedPtr sycl_target;
+  std::shared_ptr<BufferDevice<REAL>> d_barycentric_coords;
 
   inline void setup_cell_dat_consts(const bool testing) {
     this->cdc_project = std::make_shared<CellDatConst<REAL>>(
@@ -37,9 +38,11 @@ protected:
 
     // For each cell record the verticies.
     std::vector<std::vector<REAL>> vertices;
+    std::vector<int> h_num_vertices(this->cell_count);
     for (int cx = 0; cx < this->cell_count; cx++) {
       this->mesh->dmh->get_cell_vertices(cx, vertices);
       const int num_verts = vertices.size();
+      h_num_vertices[cx] = num_verts;
       NESOASSERT(testing || ((2 < num_verts) && (num_verts < 5)),
                  "Unexpected number of vertices (expected 3 or 4).");
       this->cdc_num_vertices->set_value(cx, 0, 0, num_verts);
@@ -54,9 +57,9 @@ protected:
 
     // For each cell record the volume.
     for (int cx = 0; cx < this->cell_count; cx++) {
-      const auto volume = this->mesh->dmh->get_cell_volume(cx);
-      this->cdc_volumes->set_value(
-          cx, 0, 0, this->cdc_num_vertices->get_value(cx, 0, 0) / volume);
+      const REAL volume = this->mesh->dmh->get_cell_volume(cx);
+      const int num_vertices = h_num_vertices.at(cx);
+      this->cdc_volumes->set_value(cx, 0, 0, num_vertices / volume);
     }
   }
 
@@ -205,6 +208,64 @@ protected:
   }
 
   template <typename T>
+  inline REAL *
+  get_barycentric_coordinates(std::shared_ptr<T> particle_sub_group) {
+
+    const std::size_t npart_local = particle_sub_group->get_npart_local();
+    this->d_barycentric_coords =
+        get_resource<BufferDevice<REAL>,
+                     ResourceStackInterfaceBufferDevice<REAL>>(
+            sycl_target->resource_stack_map,
+            ResourceStackKeyBufferDevice<REAL>{}, sycl_target);
+    this->d_barycentric_coords->realloc_no_copy(npart_local *
+                                                ncomp_barycentric_coords);
+    REAL *RESTRICT k_barycentric_coords = this->d_barycentric_coords->ptr;
+
+    auto particle_group = get_particle_group(particle_sub_group);
+
+    // Compute the Barycentric coordinates for all the particles in the
+    // ParticleGroup.
+    particle_loop(
+        "DMPlexProjectEvaluateBarycentric::compute_barycentric_coordinates",
+        particle_sub_group,
+        [=](auto P, auto INDEX, auto NUM_VERTICES, auto VERTICES) {
+          const int num_vertices = NUM_VERTICES.at(0, 0);
+          const auto idx = INDEX.get_loop_linear_index();
+          if (num_vertices == 3) {
+            // Is triangle
+            ExternalCommon::triangle_cartesian_to_barycentric(
+                VERTICES.at(0, 0), VERTICES.at(0, 1), VERTICES.at(1, 0),
+                VERTICES.at(1, 1), VERTICES.at(2, 0), VERTICES.at(2, 1),
+                P.at(0), P.at(1), &k_barycentric_coords[0 * npart_local + idx],
+                &k_barycentric_coords[1 * npart_local + idx],
+                &k_barycentric_coords[2 * npart_local + idx]);
+          } else {
+            // Is quad
+            ExternalCommon::quad_cartesian_to_barycentric(
+                VERTICES.at(0, 0), VERTICES.at(0, 1), VERTICES.at(1, 0),
+                VERTICES.at(1, 1), VERTICES.at(2, 0), VERTICES.at(2, 1),
+                VERTICES.at(3, 0), VERTICES.at(3, 1), P.at(0), P.at(1),
+                &k_barycentric_coords[0 * npart_local + idx],
+                &k_barycentric_coords[1 * npart_local + idx],
+                &k_barycentric_coords[2 * npart_local + idx],
+                &k_barycentric_coords[3 * npart_local + idx]);
+          }
+        },
+        Access::read(particle_group->position_dat),
+        Access::read(ParticleLoopIndex{}), Access::read(this->cdc_num_vertices),
+        Access::read(this->cdc_vertices))
+        ->execute();
+
+    return k_barycentric_coords;
+  }
+
+  inline void restore_barycentric_coordinates() {
+    restore_resource(this->sycl_target->resource_stack_map,
+                     ResourceStackKeyBufferDevice<REAL>{},
+                     this->d_barycentric_coords);
+  }
+
+  template <typename T>
   inline void evaluate_inner(std::shared_ptr<T> particle_sub_group,
                              Sym<REAL> sym) {
 
@@ -218,7 +279,9 @@ protected:
         | l21 l22 l23 | x |q2| = |u2|
         | l31 l32 l33 |   |q3|   |u3|
     */
-    this->compute_barycentric_coordinates(particle_sub_group);
+    const REAL *RESTRICT k_barycentric_coords =
+        this->get_barycentric_coordinates(particle_sub_group);
+    const std::size_t npart_local = particle_sub_group->get_npart_local();
     auto dat = get_particle_group(particle_sub_group)->get_dat(sym);
 
     const int ncomp = dat->ncomp;
@@ -282,20 +345,102 @@ protected:
     // Copy from the CellDatConst to the output particle group
     particle_loop(
         "DMPlexProjectEvaluateBarycentric::evaluate_1", particle_sub_group,
-        [=](auto B, auto NUM_VERTICES, auto SRC, auto DST) {
+        [=](auto INDEX, auto NUM_VERTICES, auto SRC, auto DST) {
           const auto num_vertices = NUM_VERTICES.at(0, 0);
+          const auto idx = INDEX.get_loop_linear_index();
           for (int cx = 0; cx < ncomp; cx++) {
             REAL tmp = 0.0;
             for (int vx = 0; vx < num_vertices; vx++) {
-              tmp += B.at(vx) * SRC.at(cx, vx);
+              tmp +=
+                  k_barycentric_coords[vx * npart_local + idx] * SRC.at(cx, vx);
             }
             DST.at(cx) = tmp;
           }
         },
-        Access::read(sym_barycentric_coords),
-        Access::read(this->cdc_num_vertices), Access::read(this->cdc_project),
+        Access::read(ParticleLoopIndex{}), Access::read(this->cdc_num_vertices),
+        Access::read(this->cdc_project), Access::write(sym))
+        ->execute();
+
+    this->restore_barycentric_coordinates();
+  }
+
+  template <typename T>
+  inline void evaluate_inner(std::shared_ptr<T> particle_sub_group,
+                             Sym<REAL> sym, REAL const *const RESTRICT k_dofs) {
+    auto dat = get_particle_group(particle_sub_group)->get_dat(sym);
+
+    const int ncomp = dat->ncomp;
+
+    const REAL *RESTRICT k_barycentric_coords =
+        this->get_barycentric_coordinates(particle_sub_group);
+    const std::size_t npart_local = particle_sub_group->get_npart_local();
+
+    particle_loop(
+        "DMPlexProjectEvaluateBarycentric::evaluate_1", particle_sub_group,
+        [=](auto INDEX, auto NUM_VERTICES, auto DST) {
+          const auto num_vertices = NUM_VERTICES.at(0, 0);
+          const auto idx = INDEX.get_loop_linear_index();
+          for (int cx = 0; cx < ncomp; cx++) {
+            REAL tmp = 0.0;
+            for (int vx = 0; vx < num_vertices; vx++) {
+              const REAL dof =
+                  k_dofs[INDEX.cell * ncomp_barycentric_coords TODO ncomp];
+
+              PROJECT NCOMP tmp +=
+                  k_barycentric_coords[vx * npart_local + idx] * SRC.at(cx, vx);
+            }
+            DST.at(cx) = tmp;
+          }
+        },
+        Access::read(ParticleLoopIndex{}), Access::read(this->cdc_num_vertices),
         Access::write(sym))
         ->execute();
+
+    this->restore_barycentric_coordinates();
+  }
+
+  template <typename T>
+  inline void project_contribute_inner(std::shared_ptr<T> particle_sub_group,
+                                       Sym<REAL> sym, REAL *RESTRICT k_dofs) {
+    auto dat = get_particle_group(particle_sub_group)->get_dat(sym);
+
+    const int ncomp = dat->ncomp;
+    this->check_ncomp(ncomp);
+    this->ncomp_active = ncomp;
+
+    const REAL *RESTRICT k_barycentric_coords =
+        this->get_barycentric_coordinates(particle_sub_group);
+    const std::size_t npart_local = particle_sub_group->get_npart_local();
+
+    // Barycentric interpolation onto the CellDatConst
+    this->cdc_project->fill(0.0);
+    particle_loop(
+        "DMPlexProjectEvaluateBarycentric::project_0", particle_sub_group,
+        [=](auto INDEX, auto NUM_VERTICES, auto SRC, auto DST) {
+          const int num_vertices = NUM_VERTICES.at(0, 0);
+          const auto idx = INDEX.get_loop_linear_index();
+          for (int vx = 0; vx < num_vertices; vx++) {
+            for (int cx = 0; cx < ncomp; cx++) {
+              const REAL lx = k_barycentric_coords[vx * npart_local + idx];
+              DST.combine(cx, vx, lx * SRC.at(cx));
+            }
+          }
+        },
+        Access::read(ParticleLoopIndex{}), Access::read(this->cdc_num_vertices),
+        Access::read(sym),
+        Access::reduce(this->cdc_project, Kernel::plus<REAL>()))
+        ->execute();
+
+    // These two stages could be combined by having two separate loops for the
+    // ParticleGroup and ParticleSubGroup case.
+    const REAL *RESTRICT k_contrib = this->cdc_project->device_ptr();
+
+    this->sycl_target->queue
+        .parallel_for(sycl::range<1>(this->cell_count),
+                      [=](sycl::id<1> idx) { k_dofs[idx] += k_contrib[idx]; })
+        .wait_and_throw();
+
+    this->restore_barycentric_coordinates();
   }
 
   template <typename T>
@@ -307,23 +452,26 @@ protected:
     this->check_ncomp(ncomp);
     this->ncomp_active = ncomp;
 
-    this->compute_barycentric_coordinates(particle_sub_group);
+    const REAL *RESTRICT k_barycentric_coords =
+        this->get_barycentric_coordinates(particle_sub_group);
+    const std::size_t npart_local = particle_sub_group->get_npart_local();
 
     // Barycentric interpolation onto the CellDatConst
     this->cdc_project->fill(0.0);
     particle_loop(
         "DMPlexProjectEvaluateBarycentric::project_0", particle_sub_group,
-        [=](auto B, auto NUM_VERTICES, auto SRC, auto DST) {
+        [=](auto INDEX, auto NUM_VERTICES, auto SRC, auto DST) {
           const int num_vertices = NUM_VERTICES.at(0, 0);
+          const auto idx = INDEX.get_loop_linear_index();
           for (int vx = 0; vx < num_vertices; vx++) {
             for (int cx = 0; cx < ncomp; cx++) {
-              const REAL lx = B.at(vx);
+              const REAL lx = k_barycentric_coords[vx * npart_local + idx];
               DST.combine(cx, vx, lx * SRC.at(cx));
             }
           }
         },
-        Access::read(sym_barycentric_coords),
-        Access::read(this->cdc_num_vertices), Access::read(sym),
+        Access::read(ParticleLoopIndex{}), Access::read(this->cdc_num_vertices),
+        Access::read(sym),
         Access::reduce(this->cdc_project, Kernel::plus<REAL>()))
         ->execute();
 
@@ -356,6 +504,8 @@ protected:
           Access::read(Sym<INT>("ADDING_RANK_INDEX")))
           ->execute();
     }
+
+    this->restore_barycentric_coordinates();
   }
 
 public:
@@ -404,6 +554,12 @@ public:
                                    SYCLTargetSharedPtr sycl_target,
                                    std::string function_space,
                                    int polynomial_order);
+  /**
+   * Create a new DMPlexFunction object.
+   *
+   * @returns New function object.
+   */
+  virtual DMPlexFunctionSharedPtr create_function() override;
 
   /**
    * Projects values from particle data onto the values in the

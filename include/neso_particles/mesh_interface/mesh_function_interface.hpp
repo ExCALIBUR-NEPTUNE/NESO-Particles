@@ -130,7 +130,7 @@ public:
 class SubMeshInterface {
 protected:
 public:
-  virtual ~SubMeshInterface();
+  virtual ~SubMeshInterface() = default;
 
   /**
    * Get the FunctionSpace instance that correponds to the provided mesh and
@@ -200,10 +200,11 @@ public:
    * Create a new function on a given function space.
    *
    * @param function_space Function space on which to create a new function.
+   * @param num_components Number of components the new function should have.
    * @returns New function object.
    */
-  virtual FunctionSharedPtr
-  create_function(const FunctionSpace &function_space) = 0;
+  virtual FunctionSharedPtr create_function(const FunctionSpace &function_space,
+                                            const int num_components) = 0;
 
   /**
    * Project particle data onto a function. This function call is

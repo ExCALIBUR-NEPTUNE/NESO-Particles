@@ -11,6 +11,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 
 namespace NESO::Particles::PetscInterface {
 
@@ -117,13 +118,19 @@ protected:
   }
 
 public:
-  virtual ~DMPlexSubMeshInterface();
+  virtual ~DMPlexSubMeshInterface() = default;
 
   /// Map from dimensions to SubGroups
   std::map<PetscInt, std::map<PetscInt, SubMesh>> map_dimension_to_sub_meshes;
 
   /**
-   * TODO
+   * Create a mesh function interface on a DMPlex mesh.
+   *
+   * @param sycl_target Compute device for functions created on this mesh.
+   * @param mesh DMPlex mesh object.
+   * @param boundary_groups Boundary groups, e.g. map from integer labels to
+   * DMPlex labels that form the group.
+   * @param tol Tolerance for boundary intersections, default 0.0.
    */
   DMPlexSubMeshInterface(
       SYCLTargetSharedPtr sycl_target, DMPlexInterfaceSharedPtr mesh,
@@ -317,11 +324,14 @@ public:
   /**
    * Create a function on a function space.
    *
-   * @param function_space Function space to create function on.
+   * @param function_space Function space on which to create a new function.
+   * @param num_components Number of components the new function should have.
+   * @returns New function object.
    */
-  virtual FunctionSharedPtr
-  create_function(const FunctionSpace &function_space) override {
-    this->is_valid(function_space);
+  virtual FunctionSharedPtr create_function(const FunctionSpace &function_space,
+                                            const int num_components) override {
+
+    TODO this->is_valid(function_space);
     if (this->is_boundary(function_space)) {
       auto p = this->boundary_interaction_common->create_function(
           function_space.sub_mesh.label,
@@ -329,12 +339,10 @@ public:
           function_space.order);
       return std::dynamic_pointer_cast<Function>(p);
     } else {
-
       this->create_function_space_backend(function_space);
-
-      // TODO PROJECT VOLUME
-
-      return nullptr;
+      auto p = this->map_function_space_to_impl.at(function_space)
+                   ->create_function();
+      return std::dynamic_pointer_cast<Function>(p);
     }
   }
 };
