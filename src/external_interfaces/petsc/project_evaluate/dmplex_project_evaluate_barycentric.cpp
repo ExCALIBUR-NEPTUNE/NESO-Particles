@@ -106,11 +106,13 @@ DMPlexProjectEvaluateBarycentric::DMPlexProjectEvaluateBarycentric(
   this->setup_cell_dat_consts(false);
 }
 
-DMPlexFunctionSharedPtr DMPlexProjectEvaluateBarycentric::create_function() {
+DMPlexFunctionSharedPtr
+DMPlexProjectEvaluateBarycentric::create_function(const int num_components) {
 
   return std::make_shared<DMPlexFunction>(
       this->mesh, this->sycl_target, this->mesh->get_ndim(),
-      this->mesh->get_cell_count(), "Barycentric", this->polynomial_order, 0);
+      this->mesh->get_cell_count(), "Barycentric", this->polynomial_order,
+      num_components, 0);
 }
 
 void DMPlexProjectEvaluateBarycentric::project(
@@ -148,7 +150,6 @@ void DMPlexProjectEvaluateBarycentric::project_contribute(
     ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
     DMPlexFunctionSharedPtr func) {
 
-  // TODO CHECK NUM DOFS
   REAL *RESTRICT k_dofs = func->get_dofs_device_pointer();
   this->project_contribute_inner(particle_group, sym, k_dofs);
 }
@@ -157,7 +158,6 @@ void DMPlexProjectEvaluateBarycentric::project_contribute(
     ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
     DMPlexFunctionSharedPtr func) {
 
-  // TODO CHECK NUM DOFS
   REAL *RESTRICT k_dofs = func->get_dofs_device_pointer();
   this->project_contribute_inner(particle_sub_group, sym, k_dofs);
 }
@@ -189,16 +189,15 @@ void DMPlexProjectEvaluateBarycentric::evaluate(
     ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
     DMPlexFunctionSharedPtr func) {
 
-  // TODO CHECK NUM DOFS
-  // TODO
+  this->evaluate_inner(particle_group, sym, func->get_dofs_device_pointer());
 }
 
 void DMPlexProjectEvaluateBarycentric::evaluate(
     ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
     DMPlexFunctionSharedPtr func) {
 
-  // TODO CHECK NUM DOFS
-  // TODO
+  this->evaluate_inner(particle_sub_group, sym,
+                       func->get_dofs_device_pointer());
 }
 
 } // namespace NESO::Particles::PetscInterface

@@ -331,17 +331,17 @@ public:
   virtual FunctionSharedPtr create_function(const FunctionSpace &function_space,
                                             const int num_components) override {
 
-    TODO this->is_valid(function_space);
+    this->is_valid(function_space);
     if (this->is_boundary(function_space)) {
       auto p = this->boundary_interaction_common->create_function(
           function_space.sub_mesh.label,
           this->get_function_space_name(function_space.label),
-          function_space.order);
+          function_space.order, num_components);
       return std::dynamic_pointer_cast<Function>(p);
     } else {
       this->create_function_space_backend(function_space);
       auto p = this->map_function_space_to_impl.at(function_space)
-                   ->create_function();
+                   ->create_function(num_components);
       return std::dynamic_pointer_cast<Function>(p);
     }
   }

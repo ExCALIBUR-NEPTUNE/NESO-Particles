@@ -25,7 +25,10 @@ public:
 
   // The mesh the function is defined on.
   DMPlexInterfaceSharedPtr mesh;
-
+  // Polynomial order of function.
+  int polynomial_order;
+  // Number of components of the function.
+  int num_components;
   // The local point indices of the cells.
   std::vector<INT> cells_local;
 
@@ -38,13 +41,14 @@ public:
    * @param cell_count Number of locally owned cells on the mesh.
    * @param function_space Type of function to create.
    * @param polynomial_order Polynomial order of function to create.
+   * @param num_components Number of components of the function.
    * @param boundary_group Label, e.g. boundary group, for subset of the mesh
    * this function is defined over.
    */
   DMPlexFunction(DMPlexInterfaceSharedPtr mesh, SYCLTargetSharedPtr sycl_target,
                  const int ndim, const int cell_count,
                  const std::string function_space, const int polynomial_order,
-                 const int boundary_group);
+                 const int num_components, const int boundary_group);
 
   /**
    * Create a function on a mesh on the passed entities.
@@ -56,13 +60,14 @@ public:
    * These must be point indices not cell indices.
    * @param function_space Type of function to create.
    * @param polynomial_order Polynomial order of function to create.
+   * @param num_components Number of components of the function.
    * @param boundary_group Label, e.g. boundary group, for subset of the mesh
    * this function is defined over.
    */
   DMPlexFunction(DMPlexInterfaceSharedPtr mesh, SYCLTargetSharedPtr sycl_target,
                  const int ndim, const std::vector<INT> &cells_local,
                  const std::string function_space, const int polynomial_order,
-                 const int boundary_group);
+                 const int num_components, const int boundary_group);
 
   /**
    * Write the function to a vtkhdf file. This function must be called

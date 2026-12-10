@@ -436,10 +436,12 @@ public:
    * @param function_space Family of function to create, e.g. "DG".
    * @param polynomial_order Order of function to create, e.g. 0.
    * @returns Function object on boundary.
+   * @param num_components Number of components in the function.
    */
   DMPlexFunctionSharedPtr create_function(const int group,
                                           const std::string function_space,
-                                          const int polynomial_order);
+                                          const int polynomial_order,
+                                          const int num_components);
 
   /**
    * Project particle data onto a function defined on the surface. Uses the

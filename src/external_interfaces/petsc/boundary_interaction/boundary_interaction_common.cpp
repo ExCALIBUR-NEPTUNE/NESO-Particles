@@ -233,10 +233,9 @@ void BoundaryInteractionCommon::pre_integration(
       ->execute();
 }
 
-DMPlexFunctionSharedPtr
-BoundaryInteractionCommon::create_function(const int group,
-                                           const std::string function_space,
-                                           const int polynomial_order) {
+DMPlexFunctionSharedPtr BoundaryInteractionCommon::create_function(
+    const int group, const std::string function_space,
+    const int polynomial_order, const int num_components) {
   auto r0 = this->sycl_target->profile_map.start_region(
       "BoundaryInteractionCommon", "create_function");
 
@@ -256,9 +255,11 @@ BoundaryInteractionCommon::create_function(const int group,
 
   const auto &cells = this->map_group_to_petsc_indices.at(group);
 
+  NESOASSERT(num_components == 1, "Only one component is currently supported.");
+
   auto func = std::make_shared<DMPlexFunction>(
       this->mesh, this->sycl_target, this->mesh->get_ndim() - 1, cells,
-      function_space, polynomial_order, group);
+      function_space, polynomial_order, num_components, group);
 
   std::tuple<int, std::string, int> key = {group, function_space,
                                            polynomial_order};

@@ -975,7 +975,7 @@ TEST(PETSc, dmplex_function) {
   mesh->dmh->get_cell_petsc_indices(cells);
 
   auto f0 = std::make_shared<PetscInterface::DMPlexFunction>(
-      mesh, sycl_target, mesh->get_ndim(), cells, "DG", 0, 0);
+      mesh, sycl_target, mesh->get_ndim(), cells, "DG", 0, 1, 0);
 
   const int cell_count = mesh->get_cell_count();
 
@@ -1025,7 +1025,7 @@ TEST(PETSc, dmplex_function_mass_matrix_solve) {
 
   {
     auto f0 = std::make_shared<PetscInterface::DMPlexFunction>(
-        mesh, sycl_target, mesh->get_ndim(), cells, "DG", 0, 0);
+        mesh, sycl_target, mesh->get_ndim(), cells, "DG", 0, 1, 0);
 
     const int cell_count = mesh->get_cell_count();
 
@@ -1058,7 +1058,7 @@ TEST(PETSc, dmplex_function_mass_matrix_solve) {
     }
 
     auto f0 = std::make_shared<PetscInterface::DMPlexFunction>(
-        mesh, sycl_target, mesh->get_ndim() - 1, indices, "DG", 0, 2);
+        mesh, sycl_target, mesh->get_ndim() - 1, indices, "DG", 0, 1, 2);
 
     auto h_dofs = f0->get_dofs();
     auto h_correct = f0->get_dofs();

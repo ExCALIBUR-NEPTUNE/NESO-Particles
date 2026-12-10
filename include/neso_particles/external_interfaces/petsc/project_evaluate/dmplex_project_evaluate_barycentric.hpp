@@ -370,6 +370,8 @@ protected:
     auto dat = get_particle_group(particle_sub_group)->get_dat(sym);
 
     const int ncomp = dat->ncomp;
+    const int k_stride_vertices = ncomp;
+    const int k_stride_cells = k_stride_vertices * ncomp_barycentric_coords;
 
     const REAL *RESTRICT k_barycentric_coords =
         this->get_barycentric_coordinates(particle_sub_group);
@@ -383,11 +385,10 @@ protected:
           for (int cx = 0; cx < ncomp; cx++) {
             REAL tmp = 0.0;
             for (int vx = 0; vx < num_vertices; vx++) {
-              const REAL dof =
-                  k_dofs[INDEX.cell * ncomp_barycentric_coords TODO ncomp];
+              const REAL dof = k_dofs[INDEX.cell * k_stride_cells +
+                                      vx * k_stride_vertices + cx];
 
-              PROJECT NCOMP tmp +=
-                  k_barycentric_coords[vx * npart_local + idx] * SRC.at(cx, vx);
+              tmp += k_barycentric_coords[vx * npart_local + idx] * dof;
             }
             DST.at(cx) = tmp;
           }
@@ -434,10 +435,26 @@ protected:
     // These two stages could be combined by having two separate loops for the
     // ParticleGroup and ParticleSubGroup case.
     const REAL *RESTRICT k_contrib = this->cdc_project->device_ptr();
+    const auto k_stride_vertices = this->cdc_project->nrow;
+    const auto k_stride_cells = this->cdc_project->ncol * k_stride_vertices;
+
+    const std::size_t k_dofs_stride_vertices = ncomp;
+    const std::size_t k_dofs_stride_cells = ncomp * ncomp_barycentric_coords;
 
     this->sycl_target->queue
-        .parallel_for(sycl::range<1>(this->cell_count),
-                      [=](sycl::id<1> idx) { k_dofs[idx] += k_contrib[idx]; })
+        .parallel_for(
+            sycl::range<3>(this->cell_count, ncomp_barycentric_coords, ncomp),
+            [=](sycl::id<3> idx) {
+              const auto cell = idx.get(0);
+              const auto vertex = idx.get(1);
+              const auto component = idx.get(2);
+              const REAL src =
+                  k_contrib[cell * k_stride_cells + vertex * k_stride_vertices +
+                            component];
+
+              k_dofs[cell * k_dofs_stride_cells +
+                     vertex * k_dofs_stride_vertices + component] += src;
+            })
         .wait_and_throw();
 
     this->restore_barycentric_coordinates();
@@ -557,9 +574,11 @@ public:
   /**
    * Create a new DMPlexFunction object.
    *
+   * @param num_components Number of components in new function.
    * @returns New function object.
    */
-  virtual DMPlexFunctionSharedPtr create_function() override;
+  virtual DMPlexFunctionSharedPtr
+  create_function(const int num_components) override;
 
   /**
    * Projects values from particle data onto the values in the

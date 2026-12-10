@@ -187,9 +187,11 @@ public:
   /**
    * Create a new DMPlexFunction object.
    *
+   * @param num_components Number of components in new function.
    * @returns New function object.
    */
-  virtual DMPlexFunctionSharedPtr create_function() override;
+  virtual DMPlexFunctionSharedPtr
+  create_function(const int num_components) override;
 
   /**
    * Projects values from particle data onto the values in the

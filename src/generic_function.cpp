@@ -9,7 +9,7 @@ void prepare_surface_function_project_initialise(
       boundary_mesh_interface->get_device_geom_id_to_seq();
 
   const std::size_t tmp_buffer_size =
-      num_accessible_geoms * func->cell_dof_count;
+      num_accessible_geoms * func->ndof_per_cell;
 
   func->stage_realloc_no_copy(tmp_buffer_size);
   func->stage_zero_reset();
@@ -24,8 +24,8 @@ void prepare_surface_function_project_contribute(
       boundary_mesh_interface->get_device_geom_id_to_seq();
 
   const int k_num_accessible_geoms = num_accessible_geoms;
-  const auto cell_dof_count = func->cell_dof_count;
-  const int required_size = k_num_accessible_geoms * cell_dof_count;
+  const auto ndof_per_cell = func->ndof_per_cell;
+  const int required_size = k_num_accessible_geoms * ndof_per_cell;
 
   func->stage_realloc(required_size);
   func->stage_extend_zero(required_size);
@@ -35,7 +35,7 @@ void prepare_surface_function_project_finalise(
     BoundaryMeshInterfaceSharedPtr boundary_mesh_interface,
     GenericFunctionSharedPtr func) {
   boundary_mesh_interface->exchange_from_device(
-      func->stage_get_dofs_device_pointer(), func->cell_dof_count,
+      func->stage_get_dofs_device_pointer(), func->ndof_per_cell,
       func->d_dofs->ptr);
   func->reset_version();
   NESOASSERT(func->version == 0, "Expected a version reset.");
@@ -54,10 +54,10 @@ void prepare_surface_function_evaluate(
   // The function version is set to zero whenever the dofs are touched.
   if (func->version < boundary_mesh_interface_version) {
     const std::size_t tmp_buffer_size =
-        num_accessible_geoms * func->cell_dof_count;
+        num_accessible_geoms * func->ndof_per_cell;
     func->stage_realloc_no_copy(tmp_buffer_size);
     boundary_mesh_interface->reverse_exchange_from_device(
-        func->d_dofs->ptr, func->cell_dof_count,
+        func->d_dofs->ptr, func->ndof_per_cell,
         func->stage_get_dofs_device_pointer());
     func->version = boundary_mesh_interface_version;
   }
@@ -68,23 +68,19 @@ void GenericFunction::reset_version() { this->version = 0; }
 GenericFunction::GenericFunction(SYCLTargetSharedPtr sycl_target,
                                  const int ndim, const int cell_count,
                                  const std::string function_space,
-                                 const int polynomial_order,
-                                 const int mesh_group)
+                                 const int ndof_per_cell, const int mesh_group)
     : Function(), sycl_target(sycl_target), ndim(ndim), cell_count(cell_count),
-      function_space(function_space), polynomial_order(polynomial_order),
+      function_space(function_space), ndof_per_cell(ndof_per_cell),
       mesh_group(mesh_group) {
-  const int ndof_per_cell = std::pow(polynomial_order + 1, ndim);
-  this->cell_dof_count = ndof_per_cell;
+
+  NESOASSERT(ndof_per_cell > 0, "Expected one or more DOFs per cell.");
+  this->ndof_per_cell = ndof_per_cell;
   this->local_dof_count = cell_count * ndof_per_cell;
   this->d_dofs =
       std::make_shared<BufferDevice<REAL>>(sycl_target, this->local_dof_count);
   this->d_dofs_stage = std::make_shared<BufferDevice<REAL>>(
       sycl_target, std::max(this->local_dof_count, 1));
 
-  NESOASSERT(function_space == "DG",
-             "Only currently implemented for DG0 functions.");
-  NESOASSERT(polynomial_order == 0,
-             "Only currently implemented for DG0 functions.");
   this->fill(0.0);
   this->reset_version();
 }
@@ -92,10 +88,9 @@ GenericFunction::GenericFunction(SYCLTargetSharedPtr sycl_target,
 GenericFunction::GenericFunction(SYCLTargetSharedPtr sycl_target,
                                  const int ndim, const std::vector<INT> &cells,
                                  const std::string function_space,
-                                 const int polynomial_order,
-                                 const int mesh_group)
+                                 const int ndof_per_cell, const int mesh_group)
     : GenericFunction(sycl_target, ndim, cells.size(), function_space,
-                      polynomial_order, mesh_group) {
+                      ndof_per_cell, mesh_group) {
   this->cells = cells;
 }
 
