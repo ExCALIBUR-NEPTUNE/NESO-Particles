@@ -3,6 +3,7 @@
 
 #include "../particle_spec.hpp"
 #include "../typedefs.hpp"
+#include "function_components.hpp"
 #include <map>
 #include <memory>
 #include <string>
@@ -121,88 +122,6 @@ public:
 };
 
 /**
- * Class to store a source range of components. i.e. values in the
- * range [start, end).
- *
- * @ingroup mesh_function_interface
- */
-class FunctionComponentRange {
-protected:
-public:
-  /// First component of range.
-  int start{0};
-  /// Last component plus one of range.
-  int end{1};
-
-  ~FunctionComponentRange() = default;
-
-  /**
-   * Default range is [0, 1).
-   */
-  FunctionComponentRange() : start(0), end(1) {}
-
-  /**
-   * Create a range [start, end).
-   *
-   * @param start First component.
-   * @param end Last component plus one.
-   */
-  FunctionComponentRange(const int start, const int end)
-      : start(start), end(end) {}
-};
-
-/**
- * Class to store a source range and a destination range. i.e. values will be
- * mapped from [source.start, source.end) to [destination.start,
- * destination.end).
- *
- * @ingroup mesh_function_interface
- */
-class FunctionComponentMap {
-protected:
-public:
-  /// Source range.
-  FunctionComponentRange source;
-  /// Destination range.
-  FunctionComponentRange destination;
-
-  ~FunctionComponentMap() = default;
-
-  /**
-   * Default constructor maps [0,1) to [0,1).
-   */
-  FunctionComponentMap() : source({0, 1}), destination({0, 1}) {}
-
-  /**
-   * Maps [i, i+1) to [i, i+1).
-   *
-   * @param i Component index for i.
-   */
-  FunctionComponentMap(const int i)
-      : source({i, i + 1}), destination({i, i + 1}) {}
-
-  /**
-   * Maps [i, i+w) to [j, j+w).
-   *
-   * @param i Component index for i.
-   * @param j Component index for j.
-   * @param w Range width, default 1.
-   */
-  FunctionComponentMap(const int i, const int j, const int w = 1)
-      : source({i, i + w}), destination({j, j + w}) {}
-
-  /**
-   * Maps source range to destination range.
-   *
-   * @param source Source range.
-   * @param destination Destination range.
-   */
-  FunctionComponentMap(const FunctionComponentRange source,
-                       const FunctionComponentRange destination)
-      : source(source), destination(destination) {}
-};
-
-/**
  * This type wraps all the regions of the mesh that can be interfaced with in
  * some way by particles. e.g. the interior volume is a SubMesh and collections
  * of boundaries form SubMeshes.
@@ -293,53 +212,51 @@ public:
    * equivalent to calling:
    *
    * function_project_initialise(func);
-   * function_project_contribute(particle_sub_group, sym, component,
-   *                             is_ephemeral, func);
+   * function_project_contribute(particle_sub_group, sym,
+   * function_component_map, func);
    * function_project_finalise(func);
    *
    * Must be called collectively on the communicator.
    *
    * @param particle_sub_group ParticleSubGroup to project onto function.
    * @param sym Sym<REAL> Particle property to use as source weights.
-   * @param component Component of particle property to use as source weights.
-   * @param is_ephemeral Indicate if the particle weights are in an EphemeralDat
-   * or ParticleDat.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param func Function to project onto.
    */
-  virtual void function_project(ParticleSubGroupSharedPtr particle_sub_group,
-                                Sym<REAL> sym, const int component,
-                                const bool is_ephemeral,
-                                FunctionSharedPtr func) = 0;
+  virtual void
+  function_project(ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+                   const FunctionComponentMap function_component_map,
+                   FunctionSharedPtr func) = 0;
 
   /**
    * Project particle data onto a function. This function call is
    * equivalent to calling:
    *
    * function_project_initialise(func);
-   * function_project_contribute(particle_group, sym, component,
-   *                             is_ephemeral, func);
+   * function_project_contribute(particle_group, sym, function_component_map,
+   *                             func);
    * function_project_finalise(func);
    *
    * Must be called collectively on the communicator.
    *
    * @param particle_group ParticleGroup to project onto function.
    * @param sym Sym<REAL> Particle property to use as source weights.
-   * @param component Component of particle property to use as source weights.
-   * @param is_ephemeral Indicate if the particle weights are in an EphemeralDat
-   * or ParticleDat.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param func Function to project onto.
    */
-  virtual void function_project(ParticleGroupSharedPtr particle_group,
-                                Sym<REAL> sym, const int component,
-                                const bool is_ephemeral,
-                                FunctionSharedPtr func) = 0;
+  virtual void
+  function_project(ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+                   const FunctionComponentMap function_component_map,
+                   FunctionSharedPtr func) = 0;
 
   /**
    * A function_project call is equivalent to calling:
    *
    * function_project_initialise(func);
-   * function_project_contribute(particle_sub_group, sym, component,
-   *                             is_ephemeral, func);
+   * function_project_contribute(particle_sub_group, sym,
+   * function_component_map, func);
    * function_project_finalise(func);
    *
    * This method initialises the destination function for projection. Must be
@@ -353,8 +270,8 @@ public:
    * A function_project call is equivalent to calling:
    *
    * function_project_initialise(func);
-   * function_project_contribute(particle_sub_group, sym, component,
-   *                             is_ephemeral, func);
+   * function_project_contribute(particle_sub_group, sym,
+   * function_component_map, func);
    * function_project_finalise(func);
    *
    * This method adds the contributions from the particles in the
@@ -363,21 +280,22 @@ public:
    *
    * @param particle_sub_group ParticleSubGroup to project onto function.
    * @param sym Sym<REAL> Particle property to use as source weights.
-   * @param component Component of particle property to use as source weights.
-   * @param is_ephemeral Indicate if the particle weights are in an EphemeralDat
-   * or ParticleDat.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param func Function to project onto.
    */
-  virtual void function_project_contribute(
-      ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
-      const int component, const bool is_ephemeral, FunctionSharedPtr func) = 0;
+  virtual void
+  function_project_contribute(ParticleSubGroupSharedPtr particle_sub_group,
+                              Sym<REAL> sym,
+                              const FunctionComponentMap function_component_map,
+                              FunctionSharedPtr func) = 0;
 
   /**
    * A function_project call is equivalent to calling:
    *
    * function_project_initialise(func);
-   * function_project_contribute(particle_group, sym, component,
-   *                             is_ephemeral, func);
+   * function_project_contribute(particle_group, sym, function_component_map,
+   *                             func);
    * function_project_finalise(func);
    *
    * This method adds the contributions from the particles in the
@@ -386,21 +304,22 @@ public:
    *
    * @param particle_group ParticleGroup to project onto function.
    * @param sym Sym<REAL> Particle property to use as source weights.
-   * @param component Component of particle property to use as source weights.
-   * @param is_ephemeral Indicate if the particle weights are in an EphemeralDat
-   * or ParticleDat.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param func Function to project onto.
    */
-  virtual void function_project_contribute(
-      ParticleGroupSharedPtr particle_group, Sym<REAL> sym, const int component,
-      const bool is_ephemeral, FunctionSharedPtr func) = 0;
+  virtual void
+  function_project_contribute(ParticleGroupSharedPtr particle_group,
+                              Sym<REAL> sym,
+                              const FunctionComponentMap function_component_map,
+                              FunctionSharedPtr func) = 0;
 
   /**
    * A function_project call is equivalent to calling:
    *
    * function_project_initialise(func);
-   * function_project_contribute(particle_sub_group, sym, component,
-   *                             is_ephemeral, func);
+   * function_project_contribute(particle_sub_group, sym,
+   * function_component_map, func);
    * function_project_finalise(func);
    *
    * This method must be called after all contributions to the projection have
@@ -419,15 +338,14 @@ public:
    * particles for evaluation.
    * @param sym Sym<REAL> Particle property to overwrite with function
    * evaluations.
-   * @param component Component of particle property to write evalauations to.
-   * @param is_ephemeral Indicate if the particle evaluations are in an
-   * EphemeralDat or ParticleDat.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param func Function to evaluate at particle locations.
    */
-  virtual void function_evaluate(ParticleSubGroupSharedPtr particle_sub_group,
-                                 Sym<REAL> sym, const int component,
-                                 const bool is_ephemeral,
-                                 FunctionSharedPtr func) = 0;
+  virtual void
+  function_evaluate(ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+                    const FunctionComponentMap function_component_map,
+                    FunctionSharedPtr func) = 0;
 
   /**
    * Evaluate particle data from a function. Must be called collectively on the
@@ -437,15 +355,14 @@ public:
    * particles for evaluation.
    * @param sym Sym<REAL> Particle property to overwrite with function
    * evaluations.
-   * @param component Component of particle property to write evalauations to.
-   * @param is_ephemeral Indicate if the particle evaluations are in an
-   * EphemeralDat or ParticleDat.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param func Function to evaluate at particle locations.
    */
-  virtual void function_evaluate(ParticleGroupSharedPtr particle_group,
-                                 Sym<REAL> sym, const int component,
-                                 const bool is_ephemeral,
-                                 FunctionSharedPtr func) = 0;
+  virtual void
+  function_evaluate(ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+                    const FunctionComponentMap function_component_map,
+                    FunctionSharedPtr func) = 0;
 
   /**
    * Free the instance. Must be called. Collective on the communicator.

@@ -366,31 +366,45 @@ protected:
 
   template <typename T>
   inline void evaluate_inner(std::shared_ptr<T> particle_sub_group,
-                             Sym<REAL> sym, REAL const *const RESTRICT k_dofs) {
+                             Sym<REAL> sym,
+                             const FunctionComponentMap &function_component_map,
+                             DMPlexFunctionSharedPtr func) {
+
+    this->check_inputs(particle_sub_group, sym,
+                       function_component_map.destination, func->num_components,
+                       function_component_map.source);
+
     auto dat = get_particle_group(particle_sub_group)->get_dat(sym);
 
-    const int ncomp = dat->ncomp;
-    const int k_stride_vertices = ncomp;
+    const int ncomp_func = func->num_components;
+    const int k_stride_vertices = ncomp_func;
     const int k_stride_cells = k_stride_vertices * ncomp_barycentric_coords;
 
     const REAL *RESTRICT k_barycentric_coords =
         this->get_barycentric_coordinates(particle_sub_group);
     const std::size_t npart_local = particle_sub_group->get_npart_local();
 
+    REAL const *const RESTRICT k_dofs = func->get_dofs_device_pointer();
+
+    const auto k_source_start = function_component_map.source.start;
+    const auto k_destination_start = function_component_map.destination.start;
+    const int k_width = function_component_map.source.get_width();
+
     particle_loop(
         "DMPlexProjectEvaluateBarycentric::evaluate_1", particle_sub_group,
         [=](auto INDEX, auto NUM_VERTICES, auto DST) {
           const auto num_vertices = NUM_VERTICES.at(0, 0);
           const auto idx = INDEX.get_loop_linear_index();
-          for (int cx = 0; cx < ncomp; cx++) {
+          for (int cx = 0; cx < k_width; cx++) {
             REAL tmp = 0.0;
+            const int function_cx = cx + k_source_start;
             for (int vx = 0; vx < num_vertices; vx++) {
               const REAL dof = k_dofs[INDEX.cell * k_stride_cells +
-                                      vx * k_stride_vertices + cx];
+                                      vx * k_stride_vertices + function_cx];
 
               tmp += k_barycentric_coords[vx * npart_local + idx] * dof;
             }
-            DST.at(cx) = tmp;
+            DST.at(k_destination_start + cx) = tmp;
           }
         },
         Access::read(ParticleLoopIndex{}), Access::read(this->cdc_num_vertices),
@@ -401,13 +415,25 @@ protected:
   }
 
   template <typename T>
-  inline void project_contribute_inner(std::shared_ptr<T> particle_sub_group,
-                                       Sym<REAL> sym, REAL *RESTRICT k_dofs) {
+  inline void
+  project_contribute_inner(std::shared_ptr<T> particle_sub_group, Sym<REAL> sym,
+                           const FunctionComponentMap function_component_map,
+                           DMPlexFunctionSharedPtr func) {
+
+    this->check_inputs(particle_sub_group, sym, function_component_map.source,
+                       func->num_components,
+                       function_component_map.destination);
+
+    REAL *RESTRICT k_dofs = func->get_dofs_device_pointer();
     auto dat = get_particle_group(particle_sub_group)->get_dat(sym);
 
-    const int ncomp = dat->ncomp;
-    this->check_ncomp(ncomp);
-    this->ncomp_active = ncomp;
+    const auto k_source_start = function_component_map.source.start;
+    const auto k_destination_start = function_component_map.destination.start;
+    const int k_width = function_component_map.source.get_width();
+
+    const int ncomp_func = func->num_components;
+    this->check_ncomp(k_width);
+    this->ncomp_active = k_width;
 
     const REAL *RESTRICT k_barycentric_coords =
         this->get_barycentric_coordinates(particle_sub_group);
@@ -421,9 +447,10 @@ protected:
           const int num_vertices = NUM_VERTICES.at(0, 0);
           const auto idx = INDEX.get_loop_linear_index();
           for (int vx = 0; vx < num_vertices; vx++) {
-            for (int cx = 0; cx < ncomp; cx++) {
+            for (int cx = 0; cx < k_width; cx++) {
+              const int dat_cx = cx + k_source_start;
               const REAL lx = k_barycentric_coords[vx * npart_local + idx];
-              DST.combine(cx, vx, lx * SRC.at(cx));
+              DST.combine(cx, vx, lx * SRC.at(dat_cx));
             }
           }
         },
@@ -438,22 +465,24 @@ protected:
     const auto k_stride_vertices = this->cdc_project->nrow;
     const auto k_stride_cells = this->cdc_project->ncol * k_stride_vertices;
 
-    const std::size_t k_dofs_stride_vertices = ncomp;
-    const std::size_t k_dofs_stride_cells = ncomp * ncomp_barycentric_coords;
+    const std::size_t k_dofs_stride_vertices = ncomp_func;
+    const std::size_t k_dofs_stride_cells =
+        ncomp_func * ncomp_barycentric_coords;
 
     this->sycl_target->queue
         .parallel_for(
-            sycl::range<3>(this->cell_count, ncomp_barycentric_coords, ncomp),
+            sycl::range<3>(this->cell_count, ncomp_barycentric_coords, k_width),
             [=](sycl::id<3> idx) {
               const auto cell = idx.get(0);
               const auto vertex = idx.get(1);
               const auto component = idx.get(2);
+              const auto component_func = component + k_destination_start;
               const REAL src =
                   k_contrib[cell * k_stride_cells + vertex * k_stride_vertices +
                             component];
 
               k_dofs[cell * k_dofs_stride_cells +
-                     vertex * k_dofs_stride_vertices + component] += src;
+                     vertex * k_dofs_stride_vertices + component_func] += src;
             })
         .wait_and_throw();
 
@@ -613,9 +642,12 @@ public:
    * @param particle_group ParticleGroup of particles containing data to deposit
    * onto the grid.
    * @param sym Sym objects which indices which particle data to deposit.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param function Output DMPlex function.
    */
   virtual void project(ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+                       const FunctionComponentMap function_component_map,
                        DMPlexFunctionSharedPtr func) override;
 
   /**
@@ -625,10 +657,14 @@ public:
    * @param particle_sub_group ParticleGroup of particles containing data to
    * deposit onto the grid.
    * @param sym Sym objects which indices which particle data to deposit.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param function Output DMPlex function.
    */
   virtual void project(ParticleSubGroupSharedPtr particle_sub_group,
-                       Sym<REAL> sym, DMPlexFunctionSharedPtr func) override;
+                       Sym<REAL> sym,
+                       const FunctionComponentMap function_component_map,
+                       DMPlexFunctionSharedPtr func) override;
 
   /**
    * Zero the DOFs of a function.
@@ -644,11 +680,14 @@ public:
    * @param particle_group ParticleGroup of particles containing data to deposit
    * onto the grid.
    * @param sym Sym objects which indices which particle data to deposit.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param function Output DMPlex function.
    */
-  virtual void project_contribute(ParticleGroupSharedPtr particle_group,
-                                  Sym<REAL> sym,
-                                  DMPlexFunctionSharedPtr func) override;
+  virtual void
+  project_contribute(ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+                     const FunctionComponentMap function_component_map,
+                     DMPlexFunctionSharedPtr func) override;
 
   /**
    * Adds values from particle data onto the values in the
@@ -657,11 +696,15 @@ public:
    * @param particle_sub_group ParticleGroup of particles containing data to
    * deposit onto the grid.
    * @param sym Sym objects which indices which particle data to deposit.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param function Output DMPlex function.
    */
-  virtual void project_contribute(ParticleSubGroupSharedPtr particle_sub_group,
-                                  Sym<REAL> sym,
-                                  DMPlexFunctionSharedPtr func) override;
+  virtual void
+  project_contribute(ParticleSubGroupSharedPtr particle_sub_group,
+                     Sym<REAL> sym,
+                     const FunctionComponentMap function_component_map,
+                     DMPlexFunctionSharedPtr func) override;
 
   /**
    * Create the function after all contributions from particles have been added,
@@ -701,9 +744,12 @@ public:
    * @param particle_group Set of particles to evaluate the function
    * at.
    * @param sym Output particle property on which to place evaluations.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param func Input function to evaluate at particle positions.
    */
   virtual void evaluate(ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+                        const FunctionComponentMap function_component_map,
                         DMPlexFunctionSharedPtr func) override;
 
   /**
@@ -713,10 +759,14 @@ public:
    * @param particle_sub_group Set of particles to evaluate the function
    * at.
    * @param sym Output particle property on which to place evaluations.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param func Input function to evaluate at particle positions.
    */
   virtual void evaluate(ParticleSubGroupSharedPtr particle_sub_group,
-                        Sym<REAL> sym, DMPlexFunctionSharedPtr func) override;
+                        Sym<REAL> sym,
+                        const FunctionComponentMap function_component_map,
+                        DMPlexFunctionSharedPtr func) override;
 };
 
 } // namespace NESO::Particles::PetscInterface

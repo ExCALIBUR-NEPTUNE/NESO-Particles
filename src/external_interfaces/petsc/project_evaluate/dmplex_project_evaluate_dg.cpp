@@ -124,19 +124,22 @@ void DMPlexProjectEvaluateDG::project(
   this->project_inner(particle_sub_group, sym);
 }
 
-void DMPlexProjectEvaluateDG::project(ParticleGroupSharedPtr particle_group,
-                                      Sym<REAL> sym,
-                                      DMPlexFunctionSharedPtr func) {
+void DMPlexProjectEvaluateDG::project(
+    ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+    const FunctionComponentMap function_component_map,
+    DMPlexFunctionSharedPtr func) {
   this->project_initialise(func);
-  this->project_contribute(particle_group, sym, func);
+  this->project_contribute(particle_group, sym, function_component_map, func);
   this->project_finalise(func);
 }
 
 void DMPlexProjectEvaluateDG::project(
     ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+    const FunctionComponentMap function_component_map,
     DMPlexFunctionSharedPtr func) {
   this->project_initialise(func);
-  this->project_contribute(particle_sub_group, sym, func);
+  this->project_contribute(particle_sub_group, sym, function_component_map,
+                           func);
   this->project_finalise(func);
 }
 
@@ -146,17 +149,28 @@ void DMPlexProjectEvaluateDG::project_initialise(DMPlexFunctionSharedPtr func) {
 
 void DMPlexProjectEvaluateDG::project_contribute(
     ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
-    DMPlexFunctionSharedPtr func) {}
-void DMPlexProjectEvaluateDG::project_contribute(
-    ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+    const FunctionComponentMap function_component_map,
     DMPlexFunctionSharedPtr func) {
 
-  // TODO
+  this->check_inputs(particle_group, sym, function_component_map.source,
+                     func->num_components, function_component_map.destination);
+
+  this->project_contribute_inner(particle_group, sym, function_component_map,
+                                 func);
+}
+void DMPlexProjectEvaluateDG::project_contribute(
+    ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+    const FunctionComponentMap function_component_map,
+    DMPlexFunctionSharedPtr func) {
+
+  this->project_contribute_inner(particle_sub_group, sym,
+                                 function_component_map, func);
 }
 
-void DMPlexProjectEvaluateDG::project_finalise(DMPlexFunctionSharedPtr func) {
-
-  // TODO
+void DMPlexProjectEvaluateDG::project_finalise(
+    [[maybe_unused]] DMPlexFunctionSharedPtr func) {
+  // This is a no-op as we only implement for DG0 and the inverse volume
+  // multiplication is current applied in the contribute.
 }
 
 void DMPlexProjectEvaluateDG::evaluate(ParticleGroupSharedPtr particle_group,
@@ -169,18 +183,20 @@ void DMPlexProjectEvaluateDG::evaluate(
   this->evaluate_inner(particle_sub_group, sym);
 }
 
-void DMPlexProjectEvaluateDG::evaluate(ParticleGroupSharedPtr particle_group,
-                                       Sym<REAL> sym,
-                                       DMPlexFunctionSharedPtr func) {
+void DMPlexProjectEvaluateDG::evaluate(
+    ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+    const FunctionComponentMap function_component_map,
+    DMPlexFunctionSharedPtr func) {
 
-  // TODO
+  this->evaluate_inner(particle_group, sym, function_component_map, func);
 }
 
 void DMPlexProjectEvaluateDG::evaluate(
     ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+    const FunctionComponentMap function_component_map,
     DMPlexFunctionSharedPtr func) {
 
-  // TODO
+  this->evaluate_inner(particle_sub_group, sym, function_component_map, func);
 }
 
 void DMPlexProjectEvaluateDG::get_dofs(const int ncomp,

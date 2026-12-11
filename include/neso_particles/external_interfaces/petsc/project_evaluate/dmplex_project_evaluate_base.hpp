@@ -6,6 +6,7 @@
 #include "../../vtk/vtk.hpp"
 #include "dmplex_function.hpp"
 
+#include "../../../mesh_interface/function_components.hpp"
 #include "../../../particle_group.hpp"
 #include "../../../particle_sub_group/particle_sub_group_base.hpp"
 
@@ -16,6 +17,32 @@ namespace NESO::Particles::PetscInterface {
  */
 class DMPlexProjectEvaluateBase {
 protected:
+  inline void check_ncomp_against_component_map(
+      const int num_components,
+      const FunctionComponentRange &function_component_range) {
+    NESOASSERT(function_component_range.start >= 0, "Bad start component.");
+    NESOASSERT(function_component_range.end < num_components,
+               "Bad end component.");
+  }
+
+  template <typename GROUP, typename T>
+  inline void check_inputs(std::shared_ptr<GROUP> particle_sub_group,
+                           Sym<T> sym, const FunctionComponentRange &dat_range,
+                           const int num_components_function,
+                           const FunctionComponentRange &func_range) {
+
+    auto particle_group = get_particle_group(particle_sub_group);
+    NESOASSERT(particle_group->contains_dat(sym),
+               "ParticleGroup does not contains passed ParticleDat.");
+
+    const int num_components_dat = particle_group->get_dat(sym)->ncomp;
+    check_ncomp_against_component_map(num_components_dat, dat_range);
+    check_ncomp_against_component_map(num_components_function, func_range);
+
+    NESOASSERT(dat_range.get_width() == func_range.get_width(),
+               "Source and destination widths are different.");
+  }
+
 public:
   /**
    * Create a new DMPlexFunction object.
@@ -58,10 +85,14 @@ public:
    * @param particle_group ParticleGroup of particles containing data to deposit
    * onto the grid.
    * @param sym Sym objects which indices which particle data to deposit.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param function Output DMPlex function.
    */
   virtual inline void project(ParticleGroupSharedPtr particle_group,
-                              Sym<REAL> sym, DMPlexFunctionSharedPtr func) = 0;
+                              Sym<REAL> sym,
+                              const FunctionComponentMap function_component_map,
+                              DMPlexFunctionSharedPtr func) = 0;
 
   /**
    * Projects values from particle data onto the values in the
@@ -70,10 +101,14 @@ public:
    * @param particle_sub_group ParticleGroup of particles containing data to
    * deposit onto the grid.
    * @param sym Sym objects which indices which particle data to deposit.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param function Output DMPlex function.
    */
   virtual inline void project(ParticleSubGroupSharedPtr particle_sub_group,
-                              Sym<REAL> sym, DMPlexFunctionSharedPtr func) = 0;
+                              Sym<REAL> sym,
+                              const FunctionComponentMap function_component_map,
+                              DMPlexFunctionSharedPtr func) = 0;
 
   /**
    * Zero the DOFs of a function.
@@ -89,11 +124,14 @@ public:
    * @param particle_group ParticleGroup of particles containing data to deposit
    * onto the grid.
    * @param sym Sym objects which indices which particle data to deposit.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param function Output DMPlex function.
    */
-  virtual inline void project_contribute(ParticleGroupSharedPtr particle_group,
-                                         Sym<REAL> sym,
-                                         DMPlexFunctionSharedPtr func) = 0;
+  virtual inline void
+  project_contribute(ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+                     const FunctionComponentMap function_component_map,
+                     DMPlexFunctionSharedPtr func) = 0;
 
   /**
    * Adds values from particle data onto the values in the
@@ -102,11 +140,15 @@ public:
    * @param particle_sub_group ParticleGroup of particles containing data to
    * deposit onto the grid.
    * @param sym Sym objects which indices which particle data to deposit.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param function Output DMPlex function.
    */
   virtual inline void
   project_contribute(ParticleSubGroupSharedPtr particle_sub_group,
-                     Sym<REAL> sym, DMPlexFunctionSharedPtr func) = 0;
+                     Sym<REAL> sym,
+                     const FunctionComponentMap function_component_map,
+                     DMPlexFunctionSharedPtr func) = 0;
 
   /**
    * Create the function after all contributions from particles have been added,
@@ -147,10 +189,14 @@ public:
    * @param particle_group Set of particles to evaluate the function
    * at.
    * @param sym Output particle property on which to place evaluations.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param func Input function to evaluate at particle positions.
    */
-  virtual inline void evaluate(ParticleGroupSharedPtr particle_group,
-                               Sym<REAL> sym, DMPlexFunctionSharedPtr func) = 0;
+  virtual inline void
+  evaluate(ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+           const FunctionComponentMap function_component_map,
+           DMPlexFunctionSharedPtr func) = 0;
 
   /**
    * If the output sym has ncomp components then this method evaluates the
@@ -159,10 +205,14 @@ public:
    * @param particle_sub_group Set of particles to evaluate the function
    * at.
    * @param sym Output particle property on which to place evaluations.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param func Input function to evaluate at particle positions.
    */
-  virtual inline void evaluate(ParticleSubGroupSharedPtr particle_sub_group,
-                               Sym<REAL> sym, DMPlexFunctionSharedPtr func) = 0;
+  virtual inline void
+  evaluate(ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+           const FunctionComponentMap function_component_map,
+           DMPlexFunctionSharedPtr func) = 0;
 
   /**
    * Get a representation of the internal state which can be passed to the

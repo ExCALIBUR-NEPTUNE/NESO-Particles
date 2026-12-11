@@ -127,17 +127,20 @@ void DMPlexProjectEvaluateBarycentric::project(
 
 void DMPlexProjectEvaluateBarycentric::project(
     ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+    const FunctionComponentMap function_component_map,
     DMPlexFunctionSharedPtr func) {
   this->project_initialise(func);
-  this->project_contribute(particle_group, sym, func);
+  this->project_contribute(particle_group, sym, function_component_map, func);
   this->project_finalise(func);
 }
 
 void DMPlexProjectEvaluateBarycentric::project(
     ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+    const FunctionComponentMap function_component_map,
     DMPlexFunctionSharedPtr func) {
   this->project_initialise(func);
-  this->project_contribute(particle_sub_group, sym, func);
+  this->project_contribute(particle_sub_group, sym, function_component_map,
+                           func);
   this->project_finalise(func);
 }
 
@@ -148,18 +151,20 @@ void DMPlexProjectEvaluateBarycentric::project_initialise(
 
 void DMPlexProjectEvaluateBarycentric::project_contribute(
     ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+    const FunctionComponentMap function_component_map,
     DMPlexFunctionSharedPtr func) {
 
-  REAL *RESTRICT k_dofs = func->get_dofs_device_pointer();
-  this->project_contribute_inner(particle_group, sym, k_dofs);
+  this->project_contribute_inner(particle_group, sym, function_component_map,
+                                 func);
 }
 
 void DMPlexProjectEvaluateBarycentric::project_contribute(
     ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+    const FunctionComponentMap function_component_map,
     DMPlexFunctionSharedPtr func) {
 
-  REAL *RESTRICT k_dofs = func->get_dofs_device_pointer();
-  this->project_contribute_inner(particle_sub_group, sym, k_dofs);
+  this->project_contribute_inner(particle_sub_group, sym,
+                                 function_component_map, func);
 }
 
 void DMPlexProjectEvaluateBarycentric::project_finalise(
@@ -177,27 +182,30 @@ void DMPlexProjectEvaluateBarycentric::project_finalise(
 
 void DMPlexProjectEvaluateBarycentric::evaluate(
     ParticleGroupSharedPtr particle_group, Sym<REAL> sym) {
+
   this->evaluate_inner(particle_group, sym);
 }
 
 void DMPlexProjectEvaluateBarycentric::evaluate(
     ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym) {
+
   this->evaluate_inner(particle_sub_group, sym);
 }
 
 void DMPlexProjectEvaluateBarycentric::evaluate(
     ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+    const FunctionComponentMap function_component_map,
     DMPlexFunctionSharedPtr func) {
 
-  this->evaluate_inner(particle_group, sym, func->get_dofs_device_pointer());
+  this->evaluate_inner(particle_group, sym, function_component_map, func);
 }
 
 void DMPlexProjectEvaluateBarycentric::evaluate(
     ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+    const FunctionComponentMap function_component_map,
     DMPlexFunctionSharedPtr func) {
 
-  this->evaluate_inner(particle_sub_group, sym,
-                       func->get_dofs_device_pointer());
+  this->evaluate_inner(particle_sub_group, sym, function_component_map, func);
 }
 
 } // namespace NESO::Particles::PetscInterface

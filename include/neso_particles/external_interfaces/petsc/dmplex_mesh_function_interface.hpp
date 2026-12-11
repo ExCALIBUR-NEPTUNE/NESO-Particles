@@ -92,6 +92,18 @@ protected:
     return this->is_boundary(func->function_space);
   }
 
+  inline bool is_valid_function_component_map(
+      const FunctionComponentMap &function_component_map) {
+
+    NESOASSERT(function_component_map.is_constant_width(),
+               "Passed FunctionComponentMap is not bijective.");
+    NESOASSERT(function_component_map.source.start >= 0,
+               "Passed FunctionComponentMap has a bad source start.");
+    NESOASSERT(function_component_map.destination.start >= 0,
+               "Passed FunctionComponentMap has a bad destination start.");
+    return true;
+  }
+
   inline void
   create_function_space_backend(const FunctionSpace &function_space) {
     if (!this->map_function_space_to_impl.count(function_space)) {
@@ -221,32 +233,33 @@ public:
 
 protected:
   template <typename GROUP>
-  inline void function_project_inner(std::shared_ptr<GROUP> particle_sub_group,
-                                     Sym<REAL> sym, const int component,
-                                     const bool is_ephemeral,
-                                     FunctionSharedPtr func) {
+  inline void
+  function_project_inner(std::shared_ptr<GROUP> particle_sub_group,
+                         Sym<REAL> sym,
+                         const FunctionComponentMap function_component_map,
+                         FunctionSharedPtr func) {
 
     this->function_project_initialise(func);
-    this->function_project_contribute(particle_sub_group, sym, component,
-                                      is_ephemeral, func);
+    this->function_project_contribute(particle_sub_group, sym,
+                                      function_component_map, func);
     this->function_project_finalise(func);
   }
 
 public:
-  virtual void function_project(ParticleSubGroupSharedPtr particle_sub_group,
-                                Sym<REAL> sym, const int component,
-                                const bool is_ephemeral,
-                                FunctionSharedPtr func) override {
-    return this->function_project_inner(particle_sub_group, sym, component,
-                                        is_ephemeral, func);
+  virtual void
+  function_project(ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+                   const FunctionComponentMap function_component_map,
+                   FunctionSharedPtr func) override {
+    return this->function_project_inner(particle_sub_group, sym,
+                                        function_component_map, func);
   }
 
-  virtual void function_project(ParticleGroupSharedPtr particle_group,
-                                Sym<REAL> sym, const int component,
-                                const bool is_ephemeral,
-                                FunctionSharedPtr func) override {
-    return this->function_project_inner(particle_group, sym, component,
-                                        is_ephemeral, func);
+  virtual void
+  function_project(ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+                   const FunctionComponentMap function_component_map,
+                   FunctionSharedPtr func) override {
+    return this->function_project_inner(particle_group, sym,
+                                        function_component_map, func);
   }
 
   virtual void function_project_initialise(FunctionSharedPtr func) override {
@@ -254,31 +267,55 @@ public:
       return this->boundary_interaction_common->function_project_initialise(
           this->cast(func));
     } else {
-      // TODO PROJECT VOLUME
+      const auto function_space = func->function_space;
+      this->is_valid_backend_exists(function_space);
+      auto p = this->map_function_space_to_impl.at(function_space);
+      p->project_initialise(this->cast(func));
     }
   }
 
   virtual void
   function_project_contribute(ParticleSubGroupSharedPtr particle_sub_group,
-                              Sym<REAL> sym, const int component,
-                              const bool is_ephemeral,
+                              Sym<REAL> sym,
+                              const FunctionComponentMap function_component_map,
                               FunctionSharedPtr func) override {
+
+    this->is_valid_function_component_map(function_component_map);
+
     if (this->is_boundary(func)) {
+      NESOASSERT(function_component_map.source.get_width() == 1,
+                 "Only implemented for one component.");
+
+      const bool is_ephemeral = particle_sub_group->contains_ephemeral_dat(sym);
+
       return this->boundary_interaction_common->function_project_contribute(
-          particle_sub_group, sym, component, is_ephemeral, this->cast(func));
+          particle_sub_group, sym, function_component_map.source.start,
+          is_ephemeral, this->cast(func));
     } else {
-      // TODO PROJECT VOLUME
+      const auto function_space = func->function_space;
+      this->is_valid_backend_exists(function_space);
+      auto p = this->map_function_space_to_impl.at(function_space);
+      p->project_contribute(particle_sub_group, sym, function_component_map,
+                            this->cast(func));
     }
   }
 
-  virtual void function_project_contribute(
-      ParticleGroupSharedPtr particle_group, Sym<REAL> sym, const int component,
-      const bool is_ephemeral, FunctionSharedPtr func) override {
-    // TODO VOLUME project
+  virtual void
+  function_project_contribute(ParticleGroupSharedPtr particle_group,
+                              Sym<REAL> sym,
+                              const FunctionComponentMap function_component_map,
+                              FunctionSharedPtr func) override {
+
+    this->is_valid_function_component_map(function_component_map);
+
     if (this->is_boundary(func)) {
       NESOASSERT(false, "Cannot project a ParticleGroup onto a boundary.");
     } else {
-      // TODO PROJECT VOLUME
+      const auto function_space = func->function_space;
+      this->is_valid_backend_exists(function_space);
+      auto p = this->map_function_space_to_impl.at(function_space);
+      p->project_contribute(particle_group, sym, function_component_map,
+                            this->cast(func));
     }
   }
 
@@ -287,31 +324,47 @@ public:
       this->boundary_interaction_common->function_project_finalise(
           this->cast(func));
     } else {
-      // TODO PROJECT VOLUME
+      const auto function_space = func->function_space;
+      this->is_valid_backend_exists(function_space);
+      auto p = this->map_function_space_to_impl.at(function_space);
+      p->project_finalise(this->cast(func));
     }
   }
 
-  virtual void function_evaluate(ParticleSubGroupSharedPtr particle_sub_group,
-                                 Sym<REAL> sym, const int component,
-                                 const bool is_ephemeral,
-                                 FunctionSharedPtr func) override {
+  virtual void
+  function_evaluate(ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+                    const FunctionComponentMap function_component_map,
+                    FunctionSharedPtr func) override {
 
     if (this->is_boundary(func)) {
+      NESOASSERT(function_component_map.source.get_width() == 1,
+                 "Only implemented for one component.");
+
+      const bool is_ephemeral = particle_sub_group->contains_ephemeral_dat(sym);
       this->boundary_interaction_common->function_evaluate(
-          particle_sub_group, sym, component, is_ephemeral, this->cast(func));
+          particle_sub_group, sym, function_component_map.source.start,
+          is_ephemeral, this->cast(func));
     } else {
-      // TODO PROJECT VOLUME
+      const auto function_space = func->function_space;
+      this->is_valid_backend_exists(function_space);
+      auto p = this->map_function_space_to_impl.at(function_space);
+      p->evaluate(particle_sub_group, sym, function_component_map,
+                  this->cast(func));
     }
   }
 
-  virtual void function_evaluate(ParticleGroupSharedPtr particle_group,
-                                 Sym<REAL> sym, const int component,
-                                 const bool is_ephemeral,
-                                 FunctionSharedPtr func) override {
+  virtual void
+  function_evaluate(ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+                    const FunctionComponentMap function_component_map,
+                    FunctionSharedPtr func) override {
     if (this->is_boundary(func)) {
       NESOASSERT(false, "Cannot project a ParticleGroup onto a boundary.");
     } else {
-      // TODO PROJECT VOLUME
+      const auto function_space = func->function_space;
+      this->is_valid_backend_exists(function_space);
+      auto p = this->map_function_space_to_impl.at(function_space);
+      p->evaluate(particle_group, sym, function_component_map,
+                  this->cast(func));
     }
   }
 

@@ -68,29 +68,37 @@ protected:
     }
   }
 
-  inline void check_ncomp(const int ncomp, const DMPlexFunctionSharedPtr func) {
-    const int cell_count = this->mesh->get_cell_count();
-    const int required_num_dofs = ncomp * cell_count;
-    NESOASSERT(required_num_dofs <= func->local_dof_count,
-               "DMPlexFunction has too few DOFs.");
-  }
-
   template <typename T>
-  inline void project_inner_direct(std::shared_ptr<T> particle_sub_group,
-                                   Sym<REAL> sym,
-                                   DMPlexFunctionSharedPtr func) {
-    auto particle_group = get_particle_group(particle_sub_group);
-    auto dat = particle_group->get_dat(sym);
-    const int ncomp = dat->ncomp;
+  inline void
+  project_contribute_inner(std::shared_ptr<T> particle_sub_group, Sym<REAL> sym,
+                           const FunctionComponentMap function_component_map,
+                           DMPlexFunctionSharedPtr func) {
 
-    nprint("TODO");
-    // DG0 projection onto the CellDatConst
+    this->check_inputs(particle_sub_group, sym,
+                       function_component_map.destination, func->num_components,
+                       function_component_map.source);
+
+    auto dat = get_particle_group(particle_sub_group)->get_dat(sym);
+
+    NESOASSERT(func->polynomial_order == 0, "Only implemented for DG0");
+    const int ncomp_func = func->num_components;
+    REAL *RESTRICT k_dofs = func->get_dofs_device_pointer();
+
+    const auto k_source_start = function_component_map.source.start;
+    const auto k_destination_start = function_component_map.destination.start;
+    const int k_width = function_component_map.source.get_width();
+
+    this->check_ncomp(k_width);
+    this->ncomp_active = k_width;
+
     particle_loop(
-        "DMPlexProjectEvaluateDG::project_inner_direct", particle_sub_group,
+        "DMPlexProjectEvaluateDG::project_contribute_inner", particle_sub_group,
         [=](auto SRC, auto DST, auto VOLS) {
           const REAL iv = VOLS.at(0, 0);
-          for (int cx = 0; cx < ncomp; cx++) {
-            DST.combine(cx, 0, SRC.at(cx) * iv);
+          for (int cx = 0; cx < k_width; cx++) {
+            // If the * iv is ever factored out then project_finalise needs to
+            // be implemented to not be a no-op.
+            DST.combine(cx, 0, SRC.at(k_source_start + cx) * iv);
           }
         },
         Access::read(sym),
@@ -98,10 +106,23 @@ protected:
         Access::read(this->cdc_volumes))
         ->execute();
 
-    this->check_ncomp(ncomp, func);
-    REAL *k_dofs = func->get_dofs_device_pointer();
+    const REAL *RESTRICT k_contrib = this->cdc_project->device_ptr();
+    NESOASSERT(this->cdc_project->ncol == 1, "Unexpected number of columns.");
+    const auto k_stride_cells = this->cdc_project->nrow;
 
-    nprint("TODO");
+    this->sycl_target->queue
+        .parallel_for(sycl::range<2>(this->mesh->get_cell_count(), k_width),
+                      [=](sycl::id<2> idx) {
+                        const auto cell = idx.get(0);
+                        const auto component = idx.get(1);
+                        const auto component_func =
+                            component + k_destination_start;
+                        const REAL src =
+                            k_contrib[cell * k_stride_cells + component];
+
+                        k_dofs[cell * ncomp_func + component_func] += src;
+                      })
+        .wait_and_throw();
   }
 
   template <typename T>
@@ -139,6 +160,45 @@ protected:
           }
         },
         Access::read(this->cdc_project), Access::write(sym))
+        ->execute();
+  }
+
+  template <typename T>
+  inline void evaluate_inner(std::shared_ptr<T> particle_sub_group,
+                             Sym<REAL> sym,
+                             const FunctionComponentMap &function_component_map,
+                             DMPlexFunctionSharedPtr func) {
+
+    this->check_inputs(particle_sub_group, sym,
+                       function_component_map.destination, func->num_components,
+                       function_component_map.source);
+
+    auto dat = get_particle_group(particle_sub_group)->get_dat(sym);
+
+    const int ncomp_func = func->num_components;
+
+    NESOASSERT(func->polynomial_order == 0, "Only implemented for DG0");
+    // Assume DG0.
+    const int k_stride_cells = ncomp_func;
+
+    REAL const *const RESTRICT k_dofs = func->get_dofs_device_pointer();
+
+    const auto k_source_start = function_component_map.source.start;
+    const auto k_destination_start = function_component_map.destination.start;
+    const int k_width = function_component_map.source.get_width();
+
+    particle_loop(
+        "DMPlexProjectEvaluateDG::evaluate_inner_1", particle_sub_group,
+        [=](auto INDEX, auto DST) {
+          const auto cell = INDEX.cell;
+          for (int cx = 0; cx < k_width; cx++) {
+            const REAL value =
+                k_dofs[cell * k_stride_cells + k_source_start + cx];
+
+            DST.at(k_destination_start + cx) = value;
+          }
+        },
+        Access::read(ParticleLoopIndex{}), Access::write(sym))
         ->execute();
   }
 
@@ -226,9 +286,12 @@ public:
    * @param particle_group ParticleGroup of particles containing data to deposit
    * onto the grid.
    * @param sym Sym objects which indices which particle data to deposit.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param function Output DMPlex function.
    */
   virtual void project(ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+                       const FunctionComponentMap function_component_map,
                        DMPlexFunctionSharedPtr func) override;
 
   /**
@@ -238,10 +301,14 @@ public:
    * @param particle_sub_group ParticleGroup of particles containing data to
    * deposit onto the grid.
    * @param sym Sym objects which indices which particle data to deposit.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param function Output DMPlex function.
    */
   virtual void project(ParticleSubGroupSharedPtr particle_sub_group,
-                       Sym<REAL> sym, DMPlexFunctionSharedPtr func) override;
+                       Sym<REAL> sym,
+                       const FunctionComponentMap function_component_map,
+                       DMPlexFunctionSharedPtr func) override;
 
   /**
    * Zero the DOFs of a function.
@@ -257,11 +324,14 @@ public:
    * @param particle_group ParticleGroup of particles containing data to deposit
    * onto the grid.
    * @param sym Sym objects which indices which particle data to deposit.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param function Output DMPlex function.
    */
-  virtual void project_contribute(ParticleGroupSharedPtr particle_group,
-                                  Sym<REAL> sym,
-                                  DMPlexFunctionSharedPtr func) override;
+  virtual void
+  project_contribute(ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+                     const FunctionComponentMap function_component_map,
+                     DMPlexFunctionSharedPtr func) override;
 
   /**
    * Adds values from particle data onto the values in the
@@ -270,11 +340,15 @@ public:
    * @param particle_sub_group ParticleGroup of particles containing data to
    * deposit onto the grid.
    * @param sym Sym objects which indices which particle data to deposit.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param function Output DMPlex function.
    */
-  virtual void project_contribute(ParticleSubGroupSharedPtr particle_sub_group,
-                                  Sym<REAL> sym,
-                                  DMPlexFunctionSharedPtr func) override;
+  virtual void
+  project_contribute(ParticleSubGroupSharedPtr particle_sub_group,
+                     Sym<REAL> sym,
+                     const FunctionComponentMap function_component_map,
+                     DMPlexFunctionSharedPtr func) override;
 
   /**
    * Create the function after all contributions from particles have been added,
@@ -315,9 +389,12 @@ public:
    * @param particle_group Set of particles to evaluate the function
    * at.
    * @param sym Output particle property on which to place evaluations.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param func Input function to evaluate at particle positions.
    */
   virtual void evaluate(ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+                        const FunctionComponentMap function_component_map,
                         DMPlexFunctionSharedPtr func) override;
 
   /**
@@ -327,10 +404,14 @@ public:
    * @param particle_sub_group Set of particles to evaluate the function
    * at.
    * @param sym Output particle property on which to place evaluations.
+   * @param function_component_map Map from source components to destination
+   * components.
    * @param func Input function to evaluate at particle positions.
    */
   virtual void evaluate(ParticleSubGroupSharedPtr particle_sub_group,
-                        Sym<REAL> sym, DMPlexFunctionSharedPtr func) override;
+                        Sym<REAL> sym,
+                        const FunctionComponentMap function_component_map,
+                        DMPlexFunctionSharedPtr func) override;
 
   /**
    * Get the DOFs for all cells and all components from the last project or
