@@ -17,25 +17,31 @@ DMPlexFunction::DMPlexFunction(DMPlexInterfaceSharedPtr mesh,
                                const int cell_count,
                                const std::string function_space,
                                const int polynomial_order,
+                               const int num_components,
                                const int boundary_group)
     :
 
       DMPlexFunction(mesh, sycl_target, ndim, get_all_cell_point_indices(mesh),
-                     function_space, polynomial_order, boundary_group) {}
+                     function_space, polynomial_order, num_components,
+                     boundary_group) {}
 
 DMPlexFunction::DMPlexFunction(DMPlexInterfaceSharedPtr mesh,
                                SYCLTargetSharedPtr sycl_target, const int ndim,
                                const std::vector<INT> &cells_local,
                                const std::string function_space,
                                const int polynomial_order,
+                               const int num_components,
                                const int boundary_group)
     :
 
       GenericFunction(sycl_target, ndim, cells_local.size(), function_space,
-                      polynomial_order, boundary_group)
+                      std::pow(polynomial_order + 1, mesh->get_ndim()) *
+                          num_components,
+                      boundary_group)
 
 {
   this->mesh = mesh;
+  this->polynomial_order = polynomial_order;
   this->cells_local = cells_local;
   this->cells.clear();
   this->cells.reserve(this->cells_local.size());
@@ -57,12 +63,23 @@ void DMPlexFunction::write_vtkhdf(const std::string filename) {
 
   auto h_dofs = this->get_dofs();
 
-  for (int cellx = 0; cellx < cell_count; cellx++) {
-    this->vtk_data[cellx].cell_data["u"] = h_dofs[cellx];
+  std::vector<std::string> names(this->num_components);
+  std::set<std::string> names_set;
+  for (int compx = 0; compx < this->num_components; compx++) {
+    const std::string n = "u_" + std::to_string(compx);
+    names[compx] = n;
+    names_set.insert(n);
+  }
+
+  for (int cellx = 0; cellx < this->cell_count; cellx++) {
+    for (int compx = 0; compx < this->num_components; compx++) {
+      this->vtk_data[cellx].cell_data[names[compx]] =
+          h_dofs[cellx * this->num_components + compx];
+    }
   }
 
   VTK::VTKHDF vtkhdf(filename, mesh->get_comm());
-  vtkhdf.write(this->vtk_data, {}, {"u"});
+  vtkhdf.write(this->vtk_data, {}, names_set);
   vtkhdf.close();
 }
 

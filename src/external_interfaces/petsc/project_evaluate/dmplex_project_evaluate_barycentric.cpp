@@ -70,44 +70,49 @@ DMPlexProjectEvaluateBarycentric::DMPlexProjectEvaluateBarycentric(
 
   this->mesh = std::dynamic_pointer_cast<PetscInterface::DMPlexInterface>(
       this->qpm->domain->mesh);
+  this->cell_count = this->qpm->domain->mesh->get_cell_count();
+  this->sycl_target = this->qpm->sycl_target;
   NESOASSERT(this->mesh != nullptr,
              "Mesh is not descendent from PetscInterface::DMPlexInterface");
   NESOASSERT(this->mesh->get_ndim() == 2, "Only implemented for 2D domains.");
 
-  const int cell_count = this->qpm->domain->mesh->get_cell_count();
-  this->cdc_project = std::make_shared<CellDatConst<REAL>>(
-      this->qpm->sycl_target, cell_count, 1, 4);
-  this->cdc_num_vertices = std::make_shared<CellDatConst<int>>(
-      this->qpm->sycl_target, cell_count, 1, 1);
-  this->cdc_vertices = std::make_shared<CellDatConst<REAL>>(
-      this->qpm->sycl_target, cell_count, 4, 2);
-  this->cdc_matrices = nullptr;
+  this->setup_cell_dat_consts(testing);
+  this->setup_matrices_qpm();
+}
 
-  // For each cell record the verticies.
-  std::vector<std::vector<REAL>> vertices;
-  for (int cx = 0; cx < cell_count; cx++) {
-    this->mesh->dmh->get_cell_vertices(cx, vertices);
-    const int num_verts = vertices.size();
-    NESOASSERT(testing || ((2 < num_verts) && (num_verts < 5)),
-               "Unexpected number of vertices (expected 3 or 4).");
-    this->cdc_num_vertices->set_value(cx, 0, 0, num_verts);
-    for (int vx = 0; vx < num_verts; vx++) {
-      for (int dx = 0; dx < 2; dx++) {
-        this->cdc_vertices->set_value(cx, vx, dx, vertices.at(vx).at(dx));
-      }
-    }
-  }
-  this->cdc_volumes = std::make_shared<CellDatConst<REAL>>(
-      this->qpm->sycl_target, cell_count, 1, 1);
+DMPlexProjectEvaluateBarycentric::DMPlexProjectEvaluateBarycentric(
+    DMPlexInterfaceSharedPtr mesh, SYCLTargetSharedPtr sycl_target,
+    std::string function_space, int polynomial_order)
+    : qpm(nullptr), function_space(function_space),
+      polynomial_order(polynomial_order) {
+  std::map<std::string, std::pair<int, int>> map_allowed;
+  map_allowed["Barycentric"] = {1, 1};
+  NESOASSERT(map_allowed.count(function_space),
+             "Only function space: " + function_space + " not recognised.");
+  const int p_min = map_allowed.at(function_space).first;
+  const int p_max = map_allowed.at(function_space).second;
+  NESOASSERT(((p_min <= polynomial_order) && (polynomial_order <= p_max)),
+             "Polynomial order " + std::to_string(polynomial_order) +
+                 " outside of acceptable range [" + std::to_string(p_min) +
+                 ", " + std::to_string(p_max) + "] for function space " +
+                 function_space + ".");
+  this->mesh = mesh;
+  this->cell_count = this->mesh->get_cell_count();
+  this->sycl_target = sycl_target;
+  NESOASSERT(this->mesh != nullptr,
+             "Mesh is not descendent from PetscInterface::DMPlexInterface");
+  NESOASSERT(this->mesh->get_ndim() == 2, "Only implemented for 2D domains.");
 
-  // For each cell record the volume.
-  for (int cx = 0; cx < cell_count; cx++) {
-    const auto volume = this->mesh->dmh->get_cell_volume(cx);
-    this->cdc_volumes->set_value(
-        cx, 0, 0, this->cdc_num_vertices->get_value(cx, 0, 0) / volume);
-  }
+  this->setup_cell_dat_consts(false);
+}
 
-  this->setup_matrices();
+DMPlexFunctionSharedPtr
+DMPlexProjectEvaluateBarycentric::create_function(const int num_components) {
+
+  return std::make_shared<DMPlexFunction>(
+      this->mesh, this->sycl_target, this->mesh->get_ndim(),
+      this->mesh->get_cell_count(), "Barycentric", this->polynomial_order,
+      num_components, 0);
 }
 
 void DMPlexProjectEvaluateBarycentric::project(
@@ -120,14 +125,87 @@ void DMPlexProjectEvaluateBarycentric::project(
   this->project_inner(particle_sub_group, sym);
 }
 
+void DMPlexProjectEvaluateBarycentric::project(
+    ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+    const FunctionComponentMap function_component_map,
+    DMPlexFunctionSharedPtr func) {
+  this->project_initialise(func);
+  this->project_contribute(particle_group, sym, function_component_map, func);
+  this->project_finalise(func);
+}
+
+void DMPlexProjectEvaluateBarycentric::project(
+    ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+    const FunctionComponentMap function_component_map,
+    DMPlexFunctionSharedPtr func) {
+  this->project_initialise(func);
+  this->project_contribute(particle_sub_group, sym, function_component_map,
+                           func);
+  this->project_finalise(func);
+}
+
+void DMPlexProjectEvaluateBarycentric::project_initialise(
+    DMPlexFunctionSharedPtr func) {
+  func->fill(0.0);
+}
+
+void DMPlexProjectEvaluateBarycentric::project_contribute(
+    ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+    const FunctionComponentMap function_component_map,
+    DMPlexFunctionSharedPtr func) {
+
+  this->project_contribute_inner(particle_group, sym, function_component_map,
+                                 func);
+}
+
+void DMPlexProjectEvaluateBarycentric::project_contribute(
+    ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+    const FunctionComponentMap function_component_map,
+    DMPlexFunctionSharedPtr func) {
+
+  this->project_contribute_inner(particle_sub_group, sym,
+                                 function_component_map, func);
+}
+
+void DMPlexProjectEvaluateBarycentric::project_finalise(
+    DMPlexFunctionSharedPtr func) {
+
+  const REAL *RESTRICT k_inverse_volumes = this->cdc_volumes->device_ptr();
+  REAL *RESTRICT k_dofs = func->get_dofs_device_pointer();
+
+  this->sycl_target->queue
+      .parallel_for(
+          sycl::range<1>(this->cell_count),
+          [=](sycl::id<1> idx) { k_dofs[idx] *= k_inverse_volumes[idx]; })
+      .wait_and_throw();
+}
+
 void DMPlexProjectEvaluateBarycentric::evaluate(
     ParticleGroupSharedPtr particle_group, Sym<REAL> sym) {
+
   this->evaluate_inner(particle_group, sym);
 }
 
 void DMPlexProjectEvaluateBarycentric::evaluate(
     ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym) {
+
   this->evaluate_inner(particle_sub_group, sym);
+}
+
+void DMPlexProjectEvaluateBarycentric::evaluate(
+    ParticleGroupSharedPtr particle_group, Sym<REAL> sym,
+    const FunctionComponentMap function_component_map,
+    DMPlexFunctionSharedPtr func) {
+
+  this->evaluate_inner(particle_group, sym, function_component_map, func);
+}
+
+void DMPlexProjectEvaluateBarycentric::evaluate(
+    ParticleSubGroupSharedPtr particle_sub_group, Sym<REAL> sym,
+    const FunctionComponentMap function_component_map,
+    DMPlexFunctionSharedPtr func) {
+
+  this->evaluate_inner(particle_sub_group, sym, function_component_map, func);
 }
 
 } // namespace NESO::Particles::PetscInterface

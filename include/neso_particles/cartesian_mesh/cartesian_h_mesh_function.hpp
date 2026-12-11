@@ -55,6 +55,9 @@ public:
   CartesianHMeshFunction() = default;
   virtual ~CartesianHMeshFunction() = default;
 
+  /// The polynomial order of the function.
+  int polynomial_order{0};
+
   // The boundary group if this function is defined on a surface.
   int boundary_group{-1};
 

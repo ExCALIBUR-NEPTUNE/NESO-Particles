@@ -609,18 +609,17 @@ TEST(GenericFunction, base) {
   std::iota(cells.begin(), cells.end(), 0);
 
   auto f = std::make_shared<TestGenericFunction>(sycl_target, ndim, cells, "DG",
-                                                 0, -1);
+                                                 1, -1);
 
   ASSERT_EQ(f->sycl_target, sycl_target);
   ASSERT_EQ(f->ndim, ndim);
   ASSERT_EQ(f->cell_count, cell_count);
   ASSERT_EQ(f->function_space, "DG");
-  ASSERT_EQ(f->polynomial_order, 0);
   ASSERT_EQ(f->cells.size(), cells.size());
   ASSERT_EQ(f->cells, cells);
   ASSERT_EQ(f->mesh_group, -1);
   ASSERT_EQ(f->local_dof_count, cells.size());
-  ASSERT_EQ(f->cell_dof_count, 1);
+  ASSERT_EQ(f->ndof_per_cell, 1);
 
   auto h_dofs = f->get_dofs();
   ASSERT_EQ(h_dofs.size(), cell_count);

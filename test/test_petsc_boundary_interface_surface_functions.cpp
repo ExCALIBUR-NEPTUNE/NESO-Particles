@@ -31,8 +31,8 @@ TEST(PETScBoundary2D, setup_surface_functions_evaluate) {
   auto b2d = std::make_shared<PetscInterface::BoundaryInteraction2D>(
       sycl_target, mesh, boundary_groups);
 
-  auto f1 = b2d->create_function(1, "DG", 0);
-  auto f2 = b2d->create_function(2, "DG", 0);
+  auto f1 = b2d->create_function(1, "DG", 0, 1);
+  auto f2 = b2d->create_function(2, "DG", 0, 1);
 
   std::set<int> s1 = {1, 2};
   std::set<int> s2 = {3, 4};
@@ -305,7 +305,7 @@ void wrapper_mesh_test(
 
   std::map<int, PetscInterface::DMPlexFunctionSharedPtr> funcs;
   for (auto &bx : boundary_groups) {
-    funcs[bx.first] = bic->create_function(bx.first, "DG", 0);
+    funcs[bx.first] = bic->create_function(bx.first, "DG", 0, 1);
   }
 
   particle_loop(
@@ -529,9 +529,9 @@ void wrapper_mesh_mass_test(
   std::map<int, PetscInterface::DMPlexFunctionSharedPtr> funcs_contrib;
   std::map<int, PetscInterface::DMPlexFunctionSharedPtr> funcs_total;
   for (auto &bx : boundary_groups) {
-    funcs[bx.first] = bic->create_function(bx.first, "DG", 0);
-    funcs_contrib[bx.first] = bic->create_function(bx.first, "DG", 0);
-    funcs_total[bx.first] = bic->create_function(bx.first, "DG", 0);
+    funcs[bx.first] = bic->create_function(bx.first, "DG", 0, 1);
+    funcs_contrib[bx.first] = bic->create_function(bx.first, "DG", 0, 1);
+    funcs_total[bx.first] = bic->create_function(bx.first, "DG", 0, 1);
     funcs_total[bx.first]->fill(0.0);
   }
 
