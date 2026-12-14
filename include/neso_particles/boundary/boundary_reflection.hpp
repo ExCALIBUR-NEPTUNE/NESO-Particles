@@ -21,8 +21,8 @@ template <int k_ndim>
 inline void
 reflect_trajectory(Access::ParticleDat::Write<REAL> V,
                    Access::ParticleDat::Read<REAL> INTERSECTION_NORMAL) {
-  REAL n[3] = {0.0, 0.0, 0.0};
-  REAL v[3] = {0.0, 0.0, 0.0};
+  REAL n[k_ndim];
+  REAL v[k_ndim];
 
   for (int dx = 0; dx < k_ndim; dx++) {
     n[dx] = INTERSECTION_NORMAL.at_ephemeral(dx);

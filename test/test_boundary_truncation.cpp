@@ -1,6 +1,7 @@
 #include "include/test_neso_particles.hpp"
 
-TEST(BoundaryTruncation, 2d) {
+namespace {
+void wrapper_2d(const int ndim_v) {
   const int ncell_x = 12;
   const int ncell_y = 7;
 
@@ -9,6 +10,34 @@ TEST(BoundaryTruncation, 2d) {
 
   auto sycl_target = sycl_target_t;
   auto A = A_t;
+
+  A->add_particle_dat(Sym<REAL>("VORIG"), ndim_v);
+
+  particle_loop(
+      A,
+      [=](auto V, auto VORIG) {
+        for (int dx = 0; dx < 2; dx++) {
+          VORIG.at(dx) = V.at(dx);
+        }
+        if (ndim_v > 2) {
+          VORIG.at(2) = VORIG.at(1) + 3.14;
+        }
+      },
+      Access::read(Sym<REAL>("V")), Access::write(Sym<REAL>("VORIG")))
+      ->execute();
+
+  A->remove_particle_dat(Sym<REAL>("V"));
+  A->add_particle_dat(Sym<REAL>("V"), ndim_v);
+
+  particle_loop(
+      A,
+      [=](auto V, auto VORIG) {
+        for (int dx = 0; dx < ndim_v; dx++) {
+          V.at(dx) = VORIG.at(dx);
+        }
+      },
+      Access::write(Sym<REAL>("V")), Access::read(Sym<REAL>("VORIG")))
+      ->execute();
 
   A->add_particle_dat(Sym<REAL>("TSP"), 2);
   A->add_particle_dat(Sym<REAL>("PR"), 2);
@@ -40,6 +69,16 @@ TEST(BoundaryTruncation, 2d) {
       },
       Access::write(Sym<REAL>("P")), Access::write(Sym<REAL>("V")),
       Access::write(Sym<REAL>("PR")))
+      ->execute();
+
+  particle_loop(
+      A,
+      [=](auto V, auto VORIG) {
+        for (int dx = 0; dx < ndim_v; dx++) {
+          VORIG.at(dx) = V.at(dx);
+        }
+      },
+      Access::read(Sym<REAL>("V")), Access::write(Sym<REAL>("VORIG")))
       ->execute();
 
   particle_loop(
@@ -109,9 +148,25 @@ TEST(BoundaryTruncation, 2d) {
 
   ASSERT_FALSE(ep.get_flag());
 
+  particle_loop(
+      A,
+      [=](auto V, auto VORIG) {
+        for (int dx = 0; dx < ndim_v; dx++) {
+          NESO_KERNEL_ASSERT(V.at(dx) == VORIG.at(dx), k_ep);
+        }
+      },
+      Access::read(Sym<REAL>("V")), Access::read(Sym<REAL>("VORIG")))
+      ->execute();
+
+  ASSERT_FALSE(ep.get_flag());
+
   sycl_target->free();
   A_t->domain->mesh->free();
 }
+} // namespace
+
+TEST(BoundaryTruncation, 2d) { wrapper_2d(2); }
+TEST(BoundaryTruncation, 2d3v) { wrapper_2d(3); }
 
 TEST(BoundaryTruncation, 3d) {
   const int ncell_x = 12;
