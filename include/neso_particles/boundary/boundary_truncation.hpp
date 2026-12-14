@@ -29,19 +29,19 @@ inline void truncate_trajectory(
     Access::ParticleDat::Write<REAL> TSP, Access::ParticleDat::Read<REAL> PP,
     Access::ParticleDat::Read<REAL> INTERSECTION_POINT,
     [[maybe_unused]] Access::ParticleDat::Read<REAL> INTERSECTION_NORMAL) {
-  REAL p[3] = {0.0, 0.0, 0.0};
 
+  REAL p[k_ndim];
   for (int dx = 0; dx < k_ndim; dx++) {
     p[dx] = P.at(dx);
   }
 
   // Try and compute a sane new position
   // vector from intersection point back towards previous position
-  REAL oo[3] = {0.0, 0.0, 0.0};
+  REAL oo[k_ndim];
   for (int dx = 0; dx < k_ndim; dx++) {
     oo[dx] = PP.at(dx) - INTERSECTION_POINT.at_ephemeral(dx);
   }
-  REAL o[3] = {0.0, 0.0, 0.0};
+  REAL o[k_ndim];
   for (int dx = 0; dx < k_ndim; dx++) {
     o[dx] = oo[dx];
   }
@@ -57,7 +57,7 @@ inline void truncate_trajectory(
 
   // If the move is tiny place the particle back on the previous
   // position
-  REAL np[3] = {0.0, 0.0, 0.0};
+  REAL np[k_ndim];
   for (int dx = 0; dx < k_ndim; dx++) {
     np[dx] =
         small_move ? PP.at(dx) : INTERSECTION_POINT.at_ephemeral(dx) + o[dx];
@@ -77,7 +77,7 @@ inline void truncate_trajectory(
   // Timestepping adjustment
   const REAL dist_trunc_step = o_norm;
 
-  REAL f[3] = {0.0, 0.0, 0.0};
+  REAL f[k_ndim];
   for (int dx = 0; dx < k_ndim; dx++) {
     f[dx] = p[dx] - PP.at(dx);
   }

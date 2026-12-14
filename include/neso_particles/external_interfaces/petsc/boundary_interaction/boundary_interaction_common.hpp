@@ -81,7 +81,7 @@ protected:
         "BoundaryInteractionCommon", "find_intersections_inner");
     if (intersect_object.boundary_elements_exist()) {
       auto particle_group = get_particle_group(particle_sub_group);
-      const auto k_ndim = particle_group->position_dat->ncomp;
+      const auto k_ndim = this->mesh->get_ndim();
 
       auto mesh_hierarchy_device_mapper =
           this->mesh_hierarchy_mapper->get_device_mapper();
