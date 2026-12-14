@@ -267,6 +267,7 @@ set(HEADER_FILES
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/dmplex_local_mapper.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/dmplex_mesh_coupler_dg0.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/dmplex_mesh_coupler_dg0_numbering_map.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/dmplex_mesh_function_interface.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/dmplex_project_evaluate.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/dmplex_utility.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/external_interfaces/petsc/petsc_api_redirection.hpp
@@ -314,7 +315,10 @@ set(HEADER_FILES
     ${INCLUDE_DIR_NESO_PARTICLES}/mesh_hierarchy_data/generic_serial_container.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/mesh_hierarchy_data/serial_container.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/mesh_hierarchy_data/serial_interface.hpp
-    ${INCLUDE_DIR_NESO_PARTICLES}/mesh_interface.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/mesh_interface/function_components.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/mesh_interface/h_mesh.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/mesh_interface/mesh_interface.hpp
+    ${INCLUDE_DIR_NESO_PARTICLES}/mesh_interface/mesh_function_interface.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/mesh_interface_local_decomp.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/packing_unpacking.hpp
     ${INCLUDE_DIR_NESO_PARTICLES}/pair_loop/cellwise_pair_list.hpp

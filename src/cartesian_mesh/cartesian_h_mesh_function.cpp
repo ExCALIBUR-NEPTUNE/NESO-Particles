@@ -7,7 +7,8 @@ CartesianHMeshFunction::CartesianHMeshFunction(
     const int ndim, const int cell_count, const std::string function_space,
     const int polynomial_order, const int boundary_group)
     : GenericFunction(sycl_target, ndim, cell_count, function_space,
-                      polynomial_order, boundary_group) {
+                      std::pow(polynomial_order + 1, mesh->get_ndim()),
+                      boundary_group) {
   this->mesh = mesh;
   this->boundary_group = boundary_group;
 }

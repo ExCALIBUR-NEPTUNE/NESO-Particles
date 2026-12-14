@@ -45,6 +45,7 @@ set(TEST_SRCS
     ${TEST_DIR}/test_copy_selector.cpp
     ${TEST_DIR}/test_device_functions.cpp
     ${TEST_DIR}/test_dmplex_helper_functions.cpp
+    ${TEST_DIR}/test_dmplex_mesh_function_interface.cpp
     ${TEST_DIR}/test_ephemeral_dats.cpp
     ${TEST_DIR}/test_error_propagate.cpp
     ${TEST_DIR}/test_examples.cpp
@@ -56,6 +57,7 @@ set(TEST_SRCS
     ${TEST_DIR}/test_local_array.cpp
     ${TEST_DIR}/test_local_decomp_mesh.cpp
     ${TEST_DIR}/test_mesh_hierarchy.cpp
+    ${TEST_DIR}/test_mesh_function_interface.cpp
     ${TEST_DIR}/test_parallel_initialisation.cpp
     ${TEST_DIR}/test_petsc_dsmc.cpp
     ${TEST_DIR}/test_petsc_interface.cpp

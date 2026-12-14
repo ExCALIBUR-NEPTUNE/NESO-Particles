@@ -3,6 +3,7 @@
 
 #include "boundary/boundary_mesh_interface.hpp"
 #include "device_buffers.hpp"
+#include "mesh_interface/mesh_function_interface.hpp"
 #include <string>
 
 namespace NESO::Particles {
@@ -58,7 +59,7 @@ void prepare_surface_function_evaluate(
 /**
  * Generic function type to represent finite element functions.
  */
-class GenericFunction {
+class GenericFunction : public Function {
 
   friend void prepare_surface_function_evaluate(
       BoundaryMeshInterfaceSharedPtr boundary_mesh_interface,
@@ -81,14 +82,14 @@ protected:
    * @param sycl_target Compute device holding the DOFs.
    * @param ndim Number of spatial dimensions function exists in.
    * @param cell_count Number of locally owned cells on the mesh.
-   * @param function_space Type of function to create.
-   * @param polynomial_order Polynomial order of function to create.
+   * @param function_space_name Type of function to create.
+   * @param ndof_per_cell Polynomial order of function to create.
    * @param mesh_group Label, e.g. boundary group, for subset of the mesh
    * this function is defined over.
    */
   GenericFunction(SYCLTargetSharedPtr sycl_target, const int ndim,
-                  const int cell_count, const std::string function_space,
-                  const int polynomial_order, const int mesh_group);
+                  const int cell_count, const std::string function_space_name,
+                  const int ndof_per_cell, const int mesh_group);
 
 public:
   /// Compute device holding the DOFs
@@ -98,9 +99,9 @@ public:
   /// The number of cells this function is defined over.
   int cell_count{0};
   /// The type of function, e.g. "DG".
-  std::string function_space;
-  /// The polynomial order of the function.
-  int polynomial_order{0};
+  std::string function_space_name;
+  /// The number of DOFs per cell.
+  int ndof_per_cell{0};
   /// The cells this function is defined over if there is redirection from the
   /// entity index to the cell index.
   std::vector<INT> cells;
@@ -109,8 +110,6 @@ public:
   int mesh_group{0};
   /// Number of locally owned DOFs
   int local_dof_count{0};
-  /// Number of DOFs per cell.
-  int cell_dof_count{0};
 
   GenericFunction() = default;
   virtual ~GenericFunction() = default;
@@ -121,15 +120,15 @@ public:
    * @param sycl_target Compute device holding the DOFs.
    * @param ndim Number of spatial dimensions function exists in.
    * @param cells Locally owned mesh entities to create function over.
-   * @param function_space Type of function to create.
-   * @param polynomial_order Polynomial order of function to create.
+   * @param function_space_name Type of function to create.
+   * @param ndof_per_cell Polynomial order of function to create.
    * @param mesh_group Label, e.g. boundary group, for subset of the mesh
    * this function is defined over.
    */
   GenericFunction(SYCLTargetSharedPtr sycl_target, const int ndim,
                   const std::vector<INT> &cells,
-                  const std::string function_space, const int polynomial_order,
-                  const int mesh_group);
+                  const std::string function_space_name,
+                  const int ndof_per_cell, const int mesh_group);
 
   /**
    * @returns Device pointer to owned DOFs.
