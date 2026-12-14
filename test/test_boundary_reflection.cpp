@@ -173,15 +173,17 @@ void wrapper_2d(const int ndim_v) {
 
   ASSERT_FALSE(ep.get_flag());
 
-  if (ndim_v > 2) {
-    particle_loop(
-        A,
-        [=](auto V, auto VV) { NESO_KERNEL_ASSERT(V.at(2) == VV.at(2), k_ep); },
-        Access::read(Sym<REAL>("V")), Access::read(Sym<REAL>("VV")))
-        ->execute();
+  particle_loop(
+      A,
+      [=](auto V, auto VV) {
+        if (ndim_v > 2) {
+          NESO_KERNEL_ASSERT(V.at(2) == VV.at(2), k_ep);
+        }
+      },
+      Access::read(Sym<REAL>("V")), Access::write(Sym<REAL>("VV")))
+      ->execute();
 
-    ASSERT_FALSE(ep.get_flag());
-  }
+  ASSERT_FALSE(ep.get_flag());
 
   sycl_target->free();
   A_t->domain->mesh->free();
