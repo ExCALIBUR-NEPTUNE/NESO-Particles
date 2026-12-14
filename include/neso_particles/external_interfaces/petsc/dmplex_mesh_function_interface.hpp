@@ -106,6 +106,7 @@ protected:
 
   inline void
   create_function_space_backend(const FunctionSpace &function_space) {
+
     if (!this->map_function_space_to_impl.count(function_space)) {
 
       const std::string name =
@@ -176,9 +177,11 @@ public:
     this->map_dimension_to_sub_meshes[this->ndim][0] = interior_sub_mesh;
     this->map_sub_mesh_to_dimension[interior_sub_mesh] = this->ndim;
 
+    // The interior is label 0.
+    int current_label = 0;
     for (auto &bx : boundary_groups) {
       SubMesh boundary_sub_mesh;
-      boundary_sub_mesh.label = bx.first;
+      boundary_sub_mesh.label = ++current_label;
       this->map_dimension_to_sub_meshes[this->ndim - 1][bx.first] =
           boundary_sub_mesh;
       this->map_sub_mesh_to_dimension[boundary_sub_mesh] = this->ndim - 1;
@@ -374,13 +377,6 @@ public:
     }
   }
 
-  /**
-   * Create a function on a function space.
-   *
-   * @param function_space Function space on which to create a new function.
-   * @param num_components Number of components the new function should have.
-   * @returns New function object.
-   */
   virtual FunctionSharedPtr create_function(const FunctionSpace &function_space,
                                             const int num_components) override {
 
@@ -390,11 +386,13 @@ public:
           function_space.sub_mesh.label,
           this->get_function_space_name(function_space.label),
           function_space.order, num_components);
+      p->function_space = function_space;
       return std::dynamic_pointer_cast<Function>(p);
     } else {
       this->create_function_space_backend(function_space);
       auto p = this->map_function_space_to_impl.at(function_space)
                    ->create_function(num_components);
+      p->function_space = function_space;
       return std::dynamic_pointer_cast<Function>(p);
     }
   }

@@ -27,7 +27,7 @@ TEST(CartesianHMesh, surface_functions_setup) {
   ASSERT_EQ(u0->sycl_target, sycl_target);
   ASSERT_EQ(u0->ndim, 1);
   ASSERT_EQ(u0->cell_count, num_geoms);
-  ASSERT_EQ(u0->function_space, "DG");
+  ASSERT_EQ(u0->function_space_name, "DG");
   ASSERT_EQ(u0->polynomial_order, 0);
   ASSERT_EQ(u0->cells.size(), num_geoms);
   ASSERT_EQ(u0->boundary_group, 0);

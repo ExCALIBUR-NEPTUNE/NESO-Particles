@@ -67,10 +67,10 @@ void GenericFunction::reset_version() { this->version = 0; }
 
 GenericFunction::GenericFunction(SYCLTargetSharedPtr sycl_target,
                                  const int ndim, const int cell_count,
-                                 const std::string function_space,
+                                 const std::string function_space_name,
                                  const int ndof_per_cell, const int mesh_group)
     : Function(), sycl_target(sycl_target), ndim(ndim), cell_count(cell_count),
-      function_space(function_space), ndof_per_cell(ndof_per_cell),
+      function_space_name(function_space_name), ndof_per_cell(ndof_per_cell),
       mesh_group(mesh_group) {
 
   NESOASSERT(ndof_per_cell > 0, "Expected one or more DOFs per cell.");
@@ -87,9 +87,9 @@ GenericFunction::GenericFunction(SYCLTargetSharedPtr sycl_target,
 
 GenericFunction::GenericFunction(SYCLTargetSharedPtr sycl_target,
                                  const int ndim, const std::vector<INT> &cells,
-                                 const std::string function_space,
+                                 const std::string function_space_name,
                                  const int ndof_per_cell, const int mesh_group)
-    : GenericFunction(sycl_target, ndim, cells.size(), function_space,
+    : GenericFunction(sycl_target, ndim, cells.size(), function_space_name,
                       ndof_per_cell, mesh_group) {
   this->cells = cells;
 }

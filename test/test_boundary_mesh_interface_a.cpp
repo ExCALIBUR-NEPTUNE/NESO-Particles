@@ -614,7 +614,7 @@ TEST(GenericFunction, base) {
   ASSERT_EQ(f->sycl_target, sycl_target);
   ASSERT_EQ(f->ndim, ndim);
   ASSERT_EQ(f->cell_count, cell_count);
-  ASSERT_EQ(f->function_space, "DG");
+  ASSERT_EQ(f->function_space_name, "DG");
   ASSERT_EQ(f->cells.size(), cells.size());
   ASSERT_EQ(f->cells, cells);
   ASSERT_EQ(f->mesh_group, -1);

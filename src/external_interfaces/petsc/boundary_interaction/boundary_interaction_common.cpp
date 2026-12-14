@@ -234,7 +234,7 @@ void BoundaryInteractionCommon::pre_integration(
 }
 
 DMPlexFunctionSharedPtr BoundaryInteractionCommon::create_function(
-    const int group, const std::string function_space,
+    const int group, const std::string function_space_name,
     const int polynomial_order, const int num_components) {
   auto r0 = this->sycl_target->profile_map.start_region(
       "BoundaryInteractionCommon", "create_function");
@@ -259,16 +259,16 @@ DMPlexFunctionSharedPtr BoundaryInteractionCommon::create_function(
 
   auto func = std::make_shared<DMPlexFunction>(
       this->mesh, this->sycl_target, this->mesh->get_ndim() - 1, cells,
-      function_space, polynomial_order, num_components, group);
+      function_space_name, polynomial_order, num_components, group);
 
-  std::tuple<int, std::string, int> key = {group, function_space,
+  std::tuple<int, std::string, int> key = {group, function_space_name,
                                            polynomial_order};
 
   if (this->map_groups_mass_matrix_solver.count(key) == 0) {
     this->map_groups_mass_matrix_solver[key] =
         std::make_shared<DMPlexFunctionMassMatrix>(
             this->mesh, this->sycl_target, this->mesh->get_ndim() - 1, cells,
-            function_space, polynomial_order, group);
+            function_space_name, polynomial_order, group);
   }
 
   this->sycl_target->profile_map.end_region(r0);
@@ -283,7 +283,7 @@ void BoundaryInteractionCommon::function_evaluate(
   auto r0 = this->sycl_target->profile_map.start_region(
       "BoundaryInteractionCommon", "function_evaluate");
 
-  NESOASSERT(func->function_space == "DG", "Only implemented for DG0.");
+  NESOASSERT(func->function_space_name == "DG", "Only implemented for DG0.");
   NESOASSERT(func->polynomial_order == 0, "Only implemented for DG0.");
 
   const bool null_sub_group = particle_sub_group == nullptr;
@@ -395,7 +395,7 @@ void BoundaryInteractionCommon::function_project_contribute(
   prepare_surface_function_project_contribute(boundary_mesh_interface, func);
   REAL *RESTRICT k_buffer = func->stage_get_dofs_device_pointer();
 
-  NESOASSERT(func->function_space == "DG", "Only implemented for DG0");
+  NESOASSERT(func->function_space_name == "DG", "Only implemented for DG0");
   NESOASSERT(func->polynomial_order == 0, "Only implemented for DG0");
 
   if (!null_sub_group) {
@@ -469,7 +469,7 @@ void BoundaryInteractionCommon::function_project_finalise(
       this->map_groups_boundary_interface.at(func->mesh_group), func);
 
   std::tuple<int, std::string, int> key = {
-      func->mesh_group, func->function_space, func->polynomial_order};
+      func->mesh_group, func->function_space_name, func->polynomial_order};
 
   auto &mass_matrix_solver = this->map_groups_mass_matrix_solver.at(key);
   mass_matrix_solver->solve(func);

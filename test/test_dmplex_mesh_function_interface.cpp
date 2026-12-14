@@ -30,10 +30,10 @@ TEST(PETSc, dmplex_mesh_function_interface) {
 
   PetscInterface::uniform_within_dmplex_cells(mesh, 2, positions, cells);
 
-  ParticleSpec particle_spec{ParticleProp(Sym<REAL>("P"), ndim, true),
-                             ParticleProp(Sym<REAL>("Q"), 1),
-                             ParticleProp(Sym<REAL>("R"), 1),
-                             ParticleProp(Sym<INT>("CELL_ID"), 1, true)};
+  ParticleSpec particle_spec{
+      ParticleProp(Sym<REAL>("P"), ndim, true), ParticleProp(Sym<REAL>("Q"), 1),
+      ParticleProp(Sym<REAL>("Q4"), 4), ParticleProp(Sym<REAL>("R"), 1),
+      ParticleProp(Sym<INT>("CELL_ID"), 1, true)};
   auto A = std::make_shared<ParticleGroup>(domain, particle_spec, sycl_target);
 
   const int npart_per_cell = 17;
@@ -57,6 +57,73 @@ TEST(PETSc, dmplex_mesh_function_interface) {
 
   auto dm_smi = std::make_shared<PetscInterface::DMPlexSubMeshInterface>(
       sycl_target, mesh, boundary_groups);
+
+  ASSERT_EQ(dm_smi->map_dimension_to_sub_meshes.count(2), 1);
+  ASSERT_EQ(dm_smi->map_dimension_to_sub_meshes.count(1), 1);
+
+  auto sub_mesh_volume = dm_smi->map_dimension_to_sub_meshes.at(2).at(0);
+  auto sub_mesh_boundary = dm_smi->map_dimension_to_sub_meshes.at(1).at(0);
+
+  ASSERT_EQ(sub_mesh_volume.label, 0);
+  ASSERT_EQ(sub_mesh_boundary.label, 1);
+
+  auto fs_volume_dg = dm_smi->get_function_space(sub_mesh_volume, "DG", 0);
+  auto fs_volume_bary =
+      dm_smi->get_function_space(sub_mesh_volume, "Barycentric", 1);
+  auto fs_boundary_dg = dm_smi->get_function_space(sub_mesh_boundary, "DG", 0);
+  auto fs_boundary_bary =
+      dm_smi->get_function_space(sub_mesh_boundary, "Barycentric", 1);
+
+  ASSERT_EQ(fs_volume_dg.sub_mesh, sub_mesh_volume);
+  ASSERT_EQ(fs_volume_bary.sub_mesh, sub_mesh_volume);
+  ASSERT_EQ(fs_volume_dg.label, 1);
+  ASSERT_EQ(fs_volume_bary.label, 2);
+  ASSERT_EQ(fs_volume_dg.order, 0);
+  ASSERT_EQ(fs_volume_bary.order, 1);
+
+  ASSERT_EQ(dm_smi->get_function_space_name(fs_volume_dg.label), "DG");
+  ASSERT_EQ(dm_smi->get_function_space_name(fs_volume_bary.label),
+            "Barycentric");
+  ASSERT_EQ(dm_smi->get_function_space_name(fs_boundary_dg.label), "DG");
+  ASSERT_EQ(dm_smi->get_function_space_name(fs_boundary_bary.label),
+            "Barycentric");
+
+  auto f_volume_dg0_2 = dm_smi->create_function(fs_volume_dg, 2);
+  auto f_volume_b1_2 = dm_smi->create_function(fs_volume_bary, 2);
+
+  ASSERT_EQ(f_volume_dg0_2->function_space, fs_volume_dg);
+  ASSERT_EQ(f_volume_b1_2->function_space, fs_volume_bary);
+
+  auto lcast = [](auto ptr) {
+    return std::dynamic_pointer_cast<PetscInterface::DMPlexFunction>(ptr);
+  };
+
+  ASSERT_EQ(lcast(f_volume_dg0_2)->mesh, mesh);
+  ASSERT_EQ(lcast(f_volume_b1_2)->mesh, mesh);
+  ASSERT_EQ(lcast(f_volume_dg0_2)->polynomial_order, 0);
+  ASSERT_EQ(lcast(f_volume_b1_2)->polynomial_order, 1);
+  ASSERT_EQ(lcast(f_volume_dg0_2)->num_components, 2);
+  ASSERT_EQ(lcast(f_volume_b1_2)->num_components, 2);
+
+  std::vector<INT> cells_local(cell_count);
+  mesh->dmh->get_cell_petsc_indices(cells_local);
+  ASSERT_EQ(lcast(f_volume_dg0_2)->cells_local, cells_local);
+  ASSERT_EQ(lcast(f_volume_b1_2)->cells_local, cells_local);
+
+  particle_loop(
+      A,
+      [=](auto CELL_INFO_NPART, auto INDEX, auto Q4) {
+        for (int dx = 0; dx < 4; dx++) {
+          Q4.at(dx) =
+              dx * INDEX.cell / static_cast<REAL>(CELL_INFO_NPART.npart_cell);
+        }
+      },
+      Access::read(CellInfoNPart{}), Access::read(ParticleLoopIndex{}),
+      Access::write(Sym<REAL>("Q4")))
+      ->execute();
+
+  dm_smi->function_project(A, Sym<REAL>("Q4"), FunctionComponentMap(2, 0, 2),
+                           f_volume_dg0_2);
 
   dm_smi->free();
   sycl_target->free();

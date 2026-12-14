@@ -82,13 +82,13 @@ protected:
    * @param sycl_target Compute device holding the DOFs.
    * @param ndim Number of spatial dimensions function exists in.
    * @param cell_count Number of locally owned cells on the mesh.
-   * @param function_space Type of function to create.
+   * @param function_space_name Type of function to create.
    * @param ndof_per_cell Polynomial order of function to create.
    * @param mesh_group Label, e.g. boundary group, for subset of the mesh
    * this function is defined over.
    */
   GenericFunction(SYCLTargetSharedPtr sycl_target, const int ndim,
-                  const int cell_count, const std::string function_space,
+                  const int cell_count, const std::string function_space_name,
                   const int ndof_per_cell, const int mesh_group);
 
 public:
@@ -99,7 +99,7 @@ public:
   /// The number of cells this function is defined over.
   int cell_count{0};
   /// The type of function, e.g. "DG".
-  std::string function_space;
+  std::string function_space_name;
   /// The number of DOFs per cell.
   int ndof_per_cell{0};
   /// The cells this function is defined over if there is redirection from the
@@ -120,15 +120,15 @@ public:
    * @param sycl_target Compute device holding the DOFs.
    * @param ndim Number of spatial dimensions function exists in.
    * @param cells Locally owned mesh entities to create function over.
-   * @param function_space Type of function to create.
+   * @param function_space_name Type of function to create.
    * @param ndof_per_cell Polynomial order of function to create.
    * @param mesh_group Label, e.g. boundary group, for subset of the mesh
    * this function is defined over.
    */
   GenericFunction(SYCLTargetSharedPtr sycl_target, const int ndim,
                   const std::vector<INT> &cells,
-                  const std::string function_space, const int ndof_per_cell,
-                  const int mesh_group);
+                  const std::string function_space_name,
+                  const int ndof_per_cell, const int mesh_group);
 
   /**
    * @returns Device pointer to owned DOFs.

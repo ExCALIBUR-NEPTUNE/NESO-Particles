@@ -21,7 +21,7 @@ protected:
       const int num_components,
       const FunctionComponentRange &function_component_range) {
     NESOASSERT(function_component_range.start >= 0, "Bad start component.");
-    NESOASSERT(function_component_range.end < num_components,
+    NESOASSERT(function_component_range.end <= num_components,
                "Bad end component.");
   }
 

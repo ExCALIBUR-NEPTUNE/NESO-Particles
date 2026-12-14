@@ -57,6 +57,7 @@ set(TEST_SRCS
     ${TEST_DIR}/test_local_array.cpp
     ${TEST_DIR}/test_local_decomp_mesh.cpp
     ${TEST_DIR}/test_mesh_hierarchy.cpp
+    ${TEST_DIR}/test_mesh_function_interface.cpp
     ${TEST_DIR}/test_parallel_initialisation.cpp
     ${TEST_DIR}/test_petsc_dsmc.cpp
     ${TEST_DIR}/test_petsc_interface.cpp

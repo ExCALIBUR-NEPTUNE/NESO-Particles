@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <tuple>
 
 /**
  * @defgroup mesh_function_interface Mesh Function Interface
@@ -93,9 +94,12 @@ public:
       : sub_mesh(sub_mesh), label(label), order(order) {}
 
   bool operator<(const FunctionSpace &function_space) const {
-    return (this->sub_mesh < function_space.sub_mesh) &&
-           (this->label < function_space.label) &&
-           (this->order < function_space.order);
+
+    const std::tuple<SubMesh, int, int> a = {this->sub_mesh, this->label,
+                                             this->order};
+    const std::tuple<SubMesh, int, int> b = {
+        function_space.sub_mesh, function_space.label, function_space.order};
+    return a < b;
   }
   bool operator==(const FunctionSpace &function_space) const {
     return (this->sub_mesh == function_space.sub_mesh) &&
@@ -119,6 +123,11 @@ public:
 
   /// The function space for this function.
   FunctionSpace function_space;
+
+  /**
+   * @param function_space FunctionSpace this function is over.
+   */
+  Function(FunctionSpace function_space) : function_space(function_space) {}
 };
 
 /**
