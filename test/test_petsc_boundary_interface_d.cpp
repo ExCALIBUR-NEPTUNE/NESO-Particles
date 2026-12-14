@@ -102,7 +102,8 @@ ParticleGroupSharedPtr particle_loop_common(DM dm, const int N = 1093) {
 
 } // namespace
 
-TEST(PETScBoundary2D, reflection_truncated) {
+namespace {
+void reflection_truncated_wrapper(const int ndim_v) {
 
   PETSCCHK(PetscInitializeNoArguments());
   DM dm;
@@ -122,6 +123,35 @@ TEST(PETScBoundary2D, reflection_truncated) {
       /* periodicity */ NULL, PETSC_TRUE, &dm));
   PetscInterface::generic_distribute(&dm);
   auto A = particle_loop_common(dm, 1024);
+
+  A->add_particle_dat(Sym<REAL>("VORIG"), ndim_v);
+
+  particle_loop(
+      A,
+      [=](auto V, auto VORIG) {
+        for (int dx = 0; dx < 2; dx++) {
+          VORIG.at(dx) = V.at(dx);
+        }
+        if (ndim_v > 2) {
+          VORIG.at(2) = VORIG.at(1) + 3.14;
+        }
+      },
+      Access::read(Sym<REAL>("V")), Access::write(Sym<REAL>("VORIG")))
+      ->execute();
+
+  A->remove_particle_dat(Sym<REAL>("V"));
+  A->add_particle_dat(Sym<REAL>("V"), ndim_v);
+
+  particle_loop(
+      A,
+      [=](auto V, auto VORIG) {
+        for (int dx = 0; dx < ndim_v; dx++) {
+          V.at(dx) = VORIG.at(dx);
+        }
+      },
+      Access::write(Sym<REAL>("V")), Access::read(Sym<REAL>("VORIG")))
+      ->execute();
+
   auto mesh = std::dynamic_pointer_cast<PetscInterface::DMPlexInterface>(
       A->domain->mesh);
   auto sycl_target = A->sycl_target;
@@ -146,9 +176,9 @@ TEST(PETScBoundary2D, reflection_truncated) {
       particle_loop(
           gx.second,
           [=](auto V, auto U) {
-            U.at(0) = V.at(0);
-            U.at(1) = V.at(1);
-            U.at(2) = V.at(2);
+            for (int dx = 0; dx < ndim_v; dx++) {
+              U.at(dx) = V.at(dx);
+            }
           },
           Access::read(Sym<REAL>("V")), Access::write(Sym<REAL>("U")))
           ->execute();
@@ -159,10 +189,13 @@ TEST(PETScBoundary2D, reflection_truncated) {
       particle_loop(
           gx.second,
           [=](auto V, auto U) {
-            const REAL V_mag =
-                V.at(0) * V.at(0) + V.at(1) * V.at(1) + V.at(2) * V.at(2);
-            const REAL U_mag =
-                U.at(0) * U.at(0) + U.at(1) * U.at(1) + U.at(2) * U.at(2);
+            REAL V_mag = 0.0;
+            REAL U_mag = 0.0;
+
+            for (int dx = 0; dx < ndim_v; dx++) {
+              V_mag += V.at(dx) * V.at(dx);
+              U_mag += U.at(dx) * U.at(dx);
+            }
 
             NESO_KERNEL_ASSERT(Kernel::abs(V_mag - U_mag) < 1.0e-14, k_ep);
 
@@ -195,6 +228,18 @@ TEST(PETScBoundary2D, reflection_truncated) {
           },
           Access::read(Sym<REAL>("P")))
           ->execute();
+      ASSERT_EQ(ep->get_flag(), 0);
+    }
+
+    if (ndim_v > 2) {
+      particle_loop(
+          A,
+          [=](auto V, auto VORIG) {
+            NESO_KERNEL_ASSERT(V.at(2) == VORIG.at(2), k_ep);
+          },
+          Access::read(Sym<REAL>("V")), Access::read(Sym<REAL>("VORIG")))
+          ->execute();
+
       ASSERT_EQ(ep->get_flag(), 0);
     }
   };
@@ -261,6 +306,15 @@ TEST(PETScBoundary2D, reflection_truncated) {
   mesh->free();
   PETSCCHK(DMDestroy(&dm));
   PETSCCHK(PetscFinalize());
+}
+} // namespace
+
+TEST(PETScBoundary2D, reflection_truncated_2d) {
+  reflection_truncated_wrapper(2);
+}
+
+TEST(PETScBoundary2D, reflection_truncated_2d3v) {
+  reflection_truncated_wrapper(3);
 }
 
 namespace {
